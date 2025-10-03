@@ -1,10 +1,24 @@
 "use client";
 
-import React from "react";
-import ZoomSimulation from "../components/zoom-simulation/zoom-simulation";
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
 
-const ZoomPage: React.FC = () => {
-  return <ZoomSimulation />;
-};
+export default function ZoomRedirect() {
+  const router = useRouter();
 
-export default ZoomPage;
+  useEffect(() => {
+    // Redirect to the test version
+    router.replace("/test/zoom-simulation");
+  }, [router]);
+
+  return (
+    <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="text-center">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+        <p className="text-muted-foreground">
+          Redirecting to Zoom Simulation...
+        </p>
+      </div>
+    </div>
+  );
+}
