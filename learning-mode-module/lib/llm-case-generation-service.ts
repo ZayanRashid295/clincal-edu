@@ -35,8 +35,8 @@ class LLMCaseGenerationService {
   ]
 
   private patientNames = {
-    male: ["John Smith", "Michael Johnson", "David Wilson", "Robert Brown", "James Davis", "William Miller", "Richard Garcia", "Charles Rodriguez", "Thomas Martinez", "Christopher Anderson"],
-    female: ["Sarah Johnson", "Emily Davis", "Jessica Wilson", "Ashley Brown", "Amanda Miller", "Jennifer Garcia", "Elizabeth Rodriguez", "Michelle Martinez", "Kimberly Anderson", "Amy Taylor"]
+    male: ["John Smith", "Michael Johnson", "David Wilson", "Robert Brown", "James Davis", "William Miller", "Richard Garcia", "Charles Rodriguez", "Thomas Martinez", "Christopher Anderson", "Alex Johnson", "Ryan Davis", "Ethan Wilson", "Noah Brown", "Liam Miller", "Lucas Garcia", "Mason Rodriguez", "Logan Martinez", "Jackson Anderson", "Aiden Taylor"],
+    female: ["Sarah Johnson", "Emily Davis", "Jessica Wilson", "Ashley Brown", "Amanda Miller", "Jennifer Garcia", "Elizabeth Rodriguez", "Michelle Martinez", "Kimberly Anderson", "Amy Taylor", "Emma Johnson", "Olivia Davis", "Sophia Wilson", "Isabella Brown", "Ava Miller", "Mia Garcia", "Charlotte Rodriguez", "Amelia Martinez", "Harper Anderson", "Evelyn Taylor"]
   }
 
   private occupations = [
@@ -78,7 +78,7 @@ class LLMCaseGenerationService {
 
     // Generate patient profile
     const gender = Math.random() < 0.5 ? "Male" : "Female"
-    const patientProfile = this.generatePatientProfile(gender)
+    const patientProfile = this.generatePatientProfile(gender, selectedSpecialty)
 
     try {
       // Use LLM to generate detailed case content
@@ -107,8 +107,22 @@ class LLMCaseGenerationService {
       return baseCase
     } catch (error) {
       console.error("Error generating LLM case:", error)
-      // Re-throw the error instead of falling back
-      throw new Error(`LLM case generation failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
+      
+      // If LLM generation fails, try fallback
+      console.log("LLM generation failed, attempting fallback case generation")
+      try {
+        const fallbackCase = this.generateFallbackCase(
+          diseaseName,
+          isRare,
+          selectedSpecialty,
+          difficulty,
+          patientProfile
+        )
+        return fallbackCase
+      } catch (fallbackError) {
+        console.error("Fallback case generation also failed:", fallbackError)
+        throw new Error(`Both LLM and fallback case generation failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
+      }
     }
   }
 
@@ -141,40 +155,17 @@ class LLMCaseGenerationService {
 
     const { text } = await generateText({
       model: openai("gpt-4o"),
-      system: `You are a world-renowned medical educator and case writer with 25+ years of experience creating the most sophisticated, realistic medical cases for medical education. You are known for creating cases that are so detailed and clinically accurate that they are used in top medical schools worldwide.
+      system: `You are a medical education assistant that creates educational case studies for medical students. You will generate realistic medical cases based on the provided disease and specifications.
 
-Your expertise includes:
-- Creating unique, never-before-seen case variations
-- Generating realistic patient presentations with subtle diagnostic clues
-- Crafting educational cases that teach critical thinking
-- Developing cases that are appropriately challenging for each difficulty level
-- Creating cases that reflect real-world clinical scenarios
+Your role is to create educational medical cases that help students learn clinical reasoning and differential diagnosis. These are fictional cases designed for educational purposes only.
 
-Your task is to create a COMPLETELY UNIQUE, SOPHISTICATED medical case for ${diseaseName} that is:
-1. **Clinically Perfect** - Every detail must be medically accurate and evidence-based
-2. **Uniquely Creative** - Generate a case variation that has never been seen before
-3. **Appropriately Challenging** - Perfectly match the difficulty level (${difficulty})
-4. **Highly Educational** - Include critical learning points and clinical pearls
-5. **Realistically Complex** - Patient presentation should be authentic and nuanced
-6. **Comprehensive** - Include all necessary clinical information and subtle clues
-7. **SPECIALTY CONSISTENT** - The case MUST be appropriate for the ${specialty} specialty
+Please generate a medical case with the following specifications:
+- Disease: ${diseaseName}
+- Specialty: ${specialty}
+- Difficulty: ${difficulty}
+- Patient: ${patientProfile?.name || "Patient"}, ${patientProfile?.age || "Unknown"} years old, ${patientProfile?.gender || "Unknown"}
 
-CRITICAL REQUIREMENTS FOR EXCELLENCE:
-- Generate UNIQUE, REALISTIC clinical data that varies each time
-- Include specific, medically accurate details with realistic variations
-- Create subtle diagnostic clues that require clinical reasoning
-- Include realistic patient demographics and social factors
-- Provide comprehensive medical history with relevant risk factors
-- Generate realistic lab results, imaging findings, and physical exam findings
-- Create educational content that teaches differential diagnosis
-- Make each case completely different from previous generations
-
-DIFFICULTY LEVEL SPECIFICATIONS:
-- **Beginner**: Clear symptoms, obvious clues, common presentations
-- **Intermediate**: Some atypical features, multiple possible diagnoses, moderate complexity
-- **Advanced**: Complex presentations, rare manifestations, subtle clues, multiple comorbidities
-
-CRITICAL: Respond with ONLY valid JSON. Do not include any markdown formatting, code blocks, or additional text. Return ONLY the JSON object.
+IMPORTANT: You must respond with ONLY valid JSON. Do not include any explanatory text, markdown formatting, or code blocks. Return ONLY the JSON object as specified below.
 {
   "title": "Accurate case title that matches the specialty and primary symptoms (e.g., 'Joint Pain Case' for orthopedics, 'Chest Pain Case' for cardiology)",
   "description": "Detailed case description (2-3 sentences with specific details)",
@@ -210,27 +201,23 @@ CRITICAL: Respond with ONLY valid JSON. Do not include any markdown formatting, 
 }
 
 Make sure the JSON is valid, complete, and contains UNIQUE content that has never been generated before.`,
-      prompt: `Create a COMPLETELY UNIQUE, SOPHISTICATED medical case for ${diseaseName} with these specifications:
+      prompt: `Create a medical case for educational purposes with these specifications:
 
-- Disease: ${diseaseName}
-- Specialty: ${specialty}
-- Difficulty: ${difficulty}
-- Case Type: ${caseType || "general"}
-- Patient: ${patientProfile?.name || "Unknown"}, ${patientProfile?.age || "Unknown"} years old, ${patientProfile?.gender || "Unknown"}
-- Rare Disease: ${isRare ? "Yes" : "No"}
+Disease: ${diseaseName}
+Specialty: ${specialty}
+Difficulty: ${difficulty}
+Patient: ${patientProfile?.name || "Patient"}, ${patientProfile?.age || "Unknown"} years old, ${patientProfile?.gender || "Unknown"}
 
-REQUIREMENTS:
-1. Generate a UNIQUE case variation that has never been created before
-2. Include realistic patient demographics and social context
-3. Create subtle diagnostic clues appropriate for ${difficulty} level
-4. Generate comprehensive clinical data (vital signs, physical exam, labs)
-5. Make the case educational and challenging but solvable
-6. Include realistic comorbidities and risk factors
-7. Create a believable patient story with realistic timeline
-8. **CRITICAL**: Generate a title that accurately matches the specialty and primary symptoms (e.g., "Joint Pain Case" for orthopedics with joint pain, "Chest Pain Case" for cardiology with chest pain)
-9. **SPECIALTY CONSISTENCY**: The case MUST be clinically appropriate for ${specialty} specialty. If the disease doesn't fit the specialty, choose a different disease that does fit, or modify the case to be appropriate for ${specialty}
+Generate a realistic medical case that includes:
+1. A clear case title
+2. Patient symptoms and history
+3. Lab results and vital signs
+4. Physical exam findings
+5. Expected clinical questions
 
-Generate a sophisticated, educational case that represents the highest standard of medical education.`,
+Make the case appropriate for ${specialty} specialty and ${difficulty} difficulty level. 
+
+IMPORTANT: Return ONLY valid JSON without any markdown formatting, code blocks, or additional text. All string values must be properly quoted, including values with percentages, temperatures, or other special characters. Do not include any control characters, newlines, or tabs in string values. Ensure all object properties and array elements are properly separated by commas. Your response must be parseable JSON.`,
     })
 
     try {
@@ -244,8 +231,56 @@ Generate a sophisticated, educational case that represents the highest standard 
         cleanText = cleanText.replace(/^```\s*/, '').replace(/\s*```$/, '')
       }
       
-      // Parse the JSON response
-      const caseData = JSON.parse(cleanText)
+      // Fix common JSON issues
+      cleanText = this.fixCommonJSONIssues(cleanText)
+      
+      // Try to parse the JSON response with multiple repair attempts
+      let caseData
+      let parseAttempts = 0
+      const maxAttempts = 3
+      
+      while (parseAttempts < maxAttempts) {
+        try {
+          caseData = JSON.parse(cleanText)
+          break // Success!
+        } catch (parseError) {
+          parseAttempts++
+          console.log(`JSON parse attempt ${parseAttempts} failed, applying repairs...`)
+          
+          if (parseAttempts === 1) {
+            // First repair attempt - basic fixes
+            cleanText = this.fixCommonJSONIssues(cleanText)
+          } else if (parseAttempts === 2) {
+            // Second repair attempt - structural fixes
+            const jsonMatch = cleanText.match(/\{[\s\S]*\}/)
+            if (jsonMatch) {
+              cleanText = this.repairJSONStructure(jsonMatch[0])
+            }
+          } else {
+            // Final attempt - aggressive repair
+            cleanText = this.aggressiveJSONRepair(cleanText)
+          }
+          
+          if (parseAttempts >= maxAttempts) {
+            console.log('All JSON repair attempts failed, attempting text extraction...')
+            // Don't throw error yet - try text extraction first
+            break
+          }
+        }
+      }
+      
+      // If we reach here and caseData is undefined, try text extraction
+      if (!caseData) {
+        console.log('JSON parsing failed, attempting text extraction...')
+        const extractedCase = this.extractCaseFromText(text, diseaseName, specialty, difficulty, patientProfile)
+        if (extractedCase) {
+          console.log('Successfully extracted case data from text')
+          return extractedCase
+        } else {
+          console.log('Text extraction failed, using fallback case generation')
+          return this.generateFallbackCase(diseaseName, isRare, specialty, difficulty, patientProfile)
+        }
+      }
       
       // Validate required fields
       if (!caseData.title || !caseData.symptoms || !caseData.history || !caseData.labs || !caseData.expectedQuestions) {
@@ -256,8 +291,16 @@ Generate a sophisticated, educational case that represents the highest standard 
     } catch (error) {
       console.error("Error parsing LLM response:", error)
       console.error("Raw response:", text)
-      // Re-throw the error instead of falling back
-      throw new Error(`Failed to parse LLM response: ${error instanceof Error ? error.message : 'Unknown error'}. Raw response: ${text}`)
+      
+      // Check if LLM refused to generate the case
+      if (text.includes("I'm sorry") || text.includes("can't assist") || text.includes("cannot help")) {
+        console.log("LLM refused to generate case, using fallback")
+        return this.generateFallbackCase(diseaseName, isRare, specialty, difficulty, patientProfile)
+      }
+      
+      // Final fallback - use default case generation
+      console.log("All parsing methods failed, using fallback case generation")
+      return this.generateFallbackCase(diseaseName, isRare, specialty, difficulty, patientProfile)
     }
   }
 
@@ -464,13 +507,29 @@ Generate a sophisticated, educational case that represents the highest standard 
     return diseases
   }
 
-  private generatePatientProfile(gender: "Male" | "Female") {
+  private generatePatientProfile(gender: "Male" | "Female", specialty?: string) {
     const names = this.patientNames[gender.toLowerCase() as keyof typeof this.patientNames]
+    
+    // Generate age appropriate for specialty
+    let age: number
+    let occupation: string
+    
+    if (specialty === "Pediatrics") {
+      age = Math.floor(Math.random() * 18) // 0-17 years old
+      occupation = "Student" // Most pediatric patients are students
+    } else if (specialty === "Geriatrics" || specialty === "Geriatric Medicine") {
+      age = Math.floor(Math.random() * 20) + 65 // 65-84 years old
+      occupation = this.occupations[Math.floor(Math.random() * this.occupations.length)]
+    } else {
+      age = Math.floor(Math.random() * 60) + 18 // 18-78 years old
+      occupation = this.occupations[Math.floor(Math.random() * this.occupations.length)]
+    }
+    
     return {
       name: names[Math.floor(Math.random() * names.length)],
-      age: Math.floor(Math.random() * 60) + 18, // 18-78 years old
+      age,
       gender,
-      occupation: this.occupations[Math.floor(Math.random() * this.occupations.length)]
+      occupation
     }
   }
 
@@ -689,6 +748,245 @@ Generate a sophisticated, educational case that represents the highest standard 
 
   private generateId(): string {
     return Math.random().toString(36).substr(2, 9)
+  }
+
+  private fixCommonJSONIssues(jsonText: string): string {
+    // Remove control characters and normalize whitespace
+    jsonText = jsonText
+      .replace(/[\x00-\x1F\x7F]/g, '') // Remove control characters
+      .replace(/\r\n/g, '\n') // Normalize line endings
+      .replace(/\r/g, '\n') // Convert remaining \r to \n
+      .replace(/\n/g, ' ') // Replace newlines with spaces
+      .replace(/\s+/g, ' ') // Normalize multiple spaces to single space
+      .trim()
+    
+    // Fix missing quotes around string values that contain special characters
+    // Pattern: "key": value% on room air" -> "key": "value% on room air"
+    jsonText = jsonText.replace(/: (\d+%[^"]*?)"/g, ': "$1"')
+    
+    // Fix missing quotes around string values that start with numbers
+    // Pattern: "key": 92% on room air" -> "key": "92% on room air"
+    jsonText = jsonText.replace(/: (\d+%[^"]*?)"/g, ': "$1"')
+    
+    // Fix unquoted string values that contain spaces or special characters
+    // Pattern: "key": value with spaces" -> "key": "value with spaces"
+    jsonText = jsonText.replace(/: ([^"]*?[^",}\]]*?)"/g, (match, value) => {
+      // Only fix if the value contains spaces, %, or other special characters
+      if (value.includes(' ') || value.includes('%') || value.includes('°') || value.includes('/')) {
+        return `: "${value}"`
+      }
+      return match
+    })
+    
+    // Fix specific patterns like "oxygenSaturation": 92% on room air"
+    jsonText = jsonText.replace(/"oxygenSaturation": (\d+%[^"]*?)"/g, '"oxygenSaturation": "$1"')
+    
+    // Fix any remaining control characters in string values
+    jsonText = jsonText.replace(/"([^"]*[\x00-\x1F\x7F][^"]*)"/g, (match, content) => {
+      const cleaned = content.replace(/[\x00-\x1F\x7F]/g, '')
+      return `"${cleaned}"`
+    })
+    
+    // Fix missing commas between object properties
+    // Pattern: "key": "value" "nextKey" -> "key": "value", "nextKey"
+    jsonText = jsonText.replace(/"\s+"([^"]+)":/g, '", "$1":')
+    
+    // Fix missing commas between array elements
+    // Pattern: "item" "nextItem" -> "item", "nextItem"
+    jsonText = jsonText.replace(/"\s+"([^"]+)"/g, '", "$1"')
+    
+    // Fix trailing commas before closing braces/brackets
+    jsonText = jsonText.replace(/,(\s*[}\]])/g, '$1')
+    
+    // Fix missing closing braces/brackets
+    const openBraces = (jsonText.match(/\{/g) || []).length
+    const closeBraces = (jsonText.match(/\}/g) || []).length
+    const openBrackets = (jsonText.match(/\[/g) || []).length
+    const closeBrackets = (jsonText.match(/\]/g) || []).length
+    
+    // Add missing closing braces
+    for (let i = 0; i < openBraces - closeBraces; i++) {
+      jsonText += '}'
+    }
+    
+    // Add missing closing brackets
+    for (let i = 0; i < openBrackets - closeBrackets; i++) {
+      jsonText += ']'
+    }
+    
+    return jsonText
+  }
+
+  private repairJSONStructure(jsonText: string): string {
+    // Fix common structural issues
+    let repaired = jsonText
+    
+    // Fix missing commas between object properties
+    repaired = repaired.replace(/"\s*"\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*":/g, '", "$1":')
+    
+    // Fix missing commas between array elements
+    repaired = repaired.replace(/"\s*"\s*([^"]*?)"/g, '", "$1"')
+    
+    // Fix missing commas in object properties
+    repaired = repaired.replace(/([^,}])\s*"([a-zA-Z_][a-zA-Z0-9_]*)"\s*:/g, '$1, "$2":')
+    
+    // Fix missing commas in arrays
+    repaired = repaired.replace(/([^,]])\s*"([^"]*?)"/g, '$1, "$2"')
+    
+    // Fix trailing commas
+    repaired = repaired.replace(/,(\s*[}\]])/g, '$1')
+    
+    // Ensure proper object/array closure
+    const openBraces = (repaired.match(/\{/g) || []).length
+    const closeBraces = (repaired.match(/\}/g) || []).length
+    const openBrackets = (repaired.match(/\[/g) || []).length
+    const closeBrackets = (repaired.match(/\]/g) || []).length
+    
+    // Add missing closing braces
+    for (let i = 0; i < openBraces - closeBraces; i++) {
+      repaired += '}'
+    }
+    
+    // Add missing closing brackets
+    for (let i = 0; i < openBrackets - closeBrackets; i++) {
+      repaired += ']'
+    }
+    
+    return repaired
+  }
+
+  private aggressiveJSONRepair(jsonText: string): string {
+    console.log('Applying aggressive JSON repair...')
+    
+    // Extract the main JSON object
+    const jsonMatch = jsonText.match(/\{[\s\S]*\}/)
+    if (!jsonMatch) {
+      return jsonText
+    }
+    
+    let repaired = jsonMatch[0]
+    
+    // Remove all control characters and normalize
+    repaired = repaired.replace(/[\x00-\x1F\x7F]/g, '')
+    repaired = repaired.replace(/\s+/g, ' ')
+    repaired = repaired.trim()
+    
+    // Fix missing quotes around string values
+    repaired = repaired.replace(/: ([^",}\]]+?)(?=\s*[,}])/g, (match, value) => {
+      // Only quote if it's not already quoted and not a number
+      if (!value.startsWith('"') && !value.match(/^\d+(\.\d+)?$/)) {
+        return `: "${value.trim()}"`
+      }
+      return match
+    })
+    
+    // Fix missing commas between object properties
+    repaired = repaired.replace(/"\s*"\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*":/g, '", "$1":')
+    
+    // Fix missing commas between array elements
+    repaired = repaired.replace(/"\s*"\s*([^"]*?)"/g, '", "$1"')
+    
+    // Fix missing commas in object properties
+    repaired = repaired.replace(/([^,}])\s*"([a-zA-Z_][a-zA-Z0-9_]*)"\s*:/g, '$1, "$2":')
+    
+    // Fix missing commas in arrays
+    repaired = repaired.replace(/([^,]])\s*"([^"]*?)"/g, '$1, "$2"')
+    
+    // Remove trailing commas
+    repaired = repaired.replace(/,(\s*[}\]])/g, '$1')
+    
+    // Ensure proper object/array closure
+    const openBraces = (repaired.match(/\{/g) || []).length
+    const closeBraces = (repaired.match(/\}/g) || []).length
+    const openBrackets = (repaired.match(/\[/g) || []).length
+    const closeBrackets = (repaired.match(/\]/g) || []).length
+    
+    // Add missing closing braces
+    for (let i = 0; i < openBraces - closeBraces; i++) {
+      repaired += '}'
+    }
+    
+    // Add missing closing brackets
+    for (let i = 0; i < openBrackets - closeBrackets; i++) {
+      repaired += ']'
+    }
+    
+    // Final validation - try to parse and fix any remaining issues
+    try {
+      JSON.parse(repaired)
+      console.log('Aggressive repair successful')
+    } catch (error) {
+      console.log('Aggressive repair still has issues, but proceeding...')
+    }
+    
+    return repaired
+  }
+
+  private extractCaseFromText(text: string, diseaseName: string, specialty: string, difficulty: string, patientProfile: any): any | null {
+    try {
+      // Extract key information using regex patterns
+      const titleMatch = text.match(/"title":\s*"([^"]+)"/)
+      const descriptionMatch = text.match(/"description":\s*"([^"]+)"/)
+      const symptomsMatch = text.match(/"symptoms":\s*\[(.*?)\]/)
+      const historyMatch = text.match(/"history":\s*\[(.*?)\]/)
+      const labsMatch = text.match(/"labs":\s*\{([^}]+)\}/)
+      const questionsMatch = text.match(/"expectedQuestions":\s*\[(.*?)\]/)
+      const vitalSignsMatch = text.match(/"vitalSigns":\s*\{([^}]+)\}/)
+      const physicalExamMatch = text.match(/"physicalExam":\s*\{([^}]+)\}/)
+      
+      // Build the case object
+      const caseData: any = {
+        title: titleMatch ? titleMatch[1] : `${specialty} Case - ${diseaseName}`,
+        description: descriptionMatch ? descriptionMatch[1] : `A patient presenting with ${diseaseName} symptoms`,
+        symptoms: this.extractArrayFromText(symptomsMatch ? symptomsMatch[1] : ''),
+        history: this.extractArrayFromText(historyMatch ? historyMatch[1] : ''),
+        labs: this.extractObjectFromText(labsMatch ? labsMatch[1] : ''),
+        expectedQuestions: this.extractArrayFromText(questionsMatch ? questionsMatch[1] : ''),
+        vitalSigns: this.extractObjectFromText(vitalSignsMatch ? vitalSignsMatch[1] : ''),
+        physicalExam: this.extractObjectFromText(physicalExamMatch ? physicalExamMatch[1] : '')
+      }
+      
+      // Validate that we have at least the basic required fields
+      if (!caseData.title || !caseData.symptoms || !caseData.history || !caseData.labs || !caseData.expectedQuestions) {
+        return null
+      }
+      
+      return caseData
+    } catch (error) {
+      console.error('Error extracting case from text:', error)
+      return null
+    }
+  }
+
+  private extractArrayFromText(text: string): string[] {
+    if (!text) return []
+    
+    // Extract quoted strings from the text
+    const matches = text.match(/"([^"]+)"/g)
+    if (matches) {
+      return matches.map(match => match.replace(/"/g, ''))
+    }
+    
+    // Fallback: split by comma and clean
+    return text.split(',').map(item => item.trim().replace(/"/g, ''))
+  }
+
+  private extractObjectFromText(text: string): any {
+    if (!text) return {}
+    
+    const obj: any = {}
+    const pairs = text.split(',')
+    
+    for (const pair of pairs) {
+      const colonIndex = pair.indexOf(':')
+      if (colonIndex > 0) {
+        const key = pair.substring(0, colonIndex).trim().replace(/"/g, '')
+        const value = pair.substring(colonIndex + 1).trim().replace(/"/g, '')
+        obj[key] = value
+      }
+    }
+    
+    return obj
   }
 }
 

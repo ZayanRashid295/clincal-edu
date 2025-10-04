@@ -126,6 +126,7 @@ class LearningService {
       
       const { text } = await generateText({
         model: openai("gpt-4o-mini"),
+        maxTokens: 200, // Limit response length for faster generation
         system: `You are an experienced doctor conducting a patient interview for educational purposes. You do NOT know the patient's diagnosis - you must investigate and deduce it through questioning.
 
 Patient Profile:
@@ -145,7 +146,7 @@ EXPLANATION: [Educational explanation for students about why this question is im
 
 Previous conversation:
 ${conversationContext}`,
-        prompt: `Based on the conversation so far, what is the next most important question to ask this patient to help narrow down the differential diagnosis? Include your educational explanation.`,
+        prompt: `Based on the conversation so far, what is the next most important question to ask this patient to help narrow down the differential diagnosis? Include your educational explanation. Keep responses concise.`,
       })
 
       const lines = text.split("\n")
@@ -178,6 +179,7 @@ ${conversationContext}`,
       
       const { text } = await generateText({
         model: openai("gpt-4o-mini"),
+        maxTokens: 100, // Limit response length for faster generation
         system: `You are a patient with ${disease}. You are the TRUTH SOURCE - you know your exact condition and all associated symptoms, history, and lab results.
 
 Your profile:
@@ -198,10 +200,10 @@ IMPORTANT PATIENT AGENT RULES:
 8. If asked about something unrelated to your condition, gently redirect to your symptoms
 9. NEVER reveal the exact diagnosis name unless specifically asked in a way a patient would know it
 
-Respond to the doctor's questions naturally and realistically.`,
+Respond to the doctor's questions naturally and realistically. Keep responses under 2 sentences.`,
         prompt: `The doctor asks: "${doctorQuestion}"
 
-Respond as the patient with ${disease}. You know your exact condition and all associated information. Be realistic, descriptive, and stay in character. Answer consistently with your condition.`,
+Respond as the patient with ${disease}. You know your exact condition and all associated information. Be realistic, descriptive, and stay in character. Answer consistently with your condition. Keep response under 2 sentences.`,
       })
 
       return text

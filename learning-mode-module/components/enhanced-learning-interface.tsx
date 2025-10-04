@@ -10,8 +10,8 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import type { LearningSession, LearningConversationMessage } from "@/lib/learning-service"
 import { sampleCases } from "@/lib/data-models"
 import { learningService } from "@/lib/learning-service"
-import { databaseConversationService } from "@/lib/database-conversation-service"
-import { caseProgressService } from "@/lib/case-progress-service"
+import { differentialDiagnosisService, type DifferentialDiagnosisItem } from "@/lib/differential-diagnosis-service"
+import { conversationTerminationService, type TerminationDecision } from "@/lib/conversation-termination-service"
 import { 
   ArrowLeft, Play, Pause, MessageCircle, FileText, User, Users, Stethoscope, 
   HelpCircle, Clock, CheckCircle, AlertCircle, AlertTriangle, Sparkles, BookOpen, 
@@ -58,7 +58,12 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
   
   // Enhanced speech and conversation states
   const [isAudioPaused, setIsAudioPaused] = useState(false)
-  const [conversationStatus, setConversationStatus] = useState<'idle' | 'doctor-thinking' | 'patient-responding' | 'paused'>('idle')
+  const [conversationStatus, setConversationStatus] = useState<'idle' | 'doctor-thinking' | 'patient-responding' | 'paused' | 'diagnosis-ready'>('idle')
+  const [isDiagnosisReady, setIsDiagnosisReady] = useState(false)
+  const [terminationDecision, setTerminationDecision] = useState<TerminationDecision | null>(null)
+  const [showDiagnosisModal, setShowDiagnosisModal] = useState(false)
+  const [sessionStartTime, setSessionStartTime] = useState<Date>(new Date())
+  const [currentDuration, setCurrentDuration] = useState<string>('0:00')
   const speechQueueRef = useRef<Array<{ text: string; voice: 'doctor' | 'patient' }>>([])
   const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null)
   const isPlayingSpeechRef = useRef(false)
@@ -68,11 +73,11 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
   const [currentThought, setCurrentThought] = useState<string>('')
   const [isGeneratingThought, setIsGeneratingThought] = useState(false)
 
-  const [differentialDiagnosis] = useState([
-    { condition: 'Primary Diagnosis', probability: 45, reason: 'Most likely based on presenting symptoms and history' },
-    { condition: 'Secondary Consideration', probability: 30, reason: 'Alternative diagnosis requiring further evaluation' },
-    { condition: 'Rare Condition', probability: 15, reason: 'Less common but important to consider' },
-    { condition: 'Rule Out', probability: 10, reason: 'Important differential requiring exclusion' }
+  const [differentialDiagnosis, setDifferentialDiagnosis] = useState<DifferentialDiagnosisItem[]>([
+    { condition: 'Primary Diagnosis', probability: 0, reason: 'Most likely based on presenting symptoms and history', category: 'primary' },
+    { condition: 'Secondary Consideration', probability: 0, reason: 'Alternative diagnosis requiring further evaluation', category: 'secondary' },
+    { condition: 'Rare Condition', probability: 0, reason: 'Less common but important to consider', category: 'rare' },
+    { condition: 'Rule Out', probability: 0, reason: 'Important differential requiring exclusion', category: 'rule-out' }
   ])
 
   // Ask Doctor popup state
@@ -199,7 +204,7 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
   }
 
   const continueConversation = async () => {
-    if (session.isComplete) return
+    if (session.isComplete || isDiagnosisReady) return
 
     console.log('continueConversation called - conversation length:', session.conversation.length, 'isComplete:', session.isComplete)
     setIsProcessing(true)
@@ -243,6 +248,9 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
         
         // Generate initial doctor thought
         generateDoctorThought("Initial patient assessment", [])
+        
+        // Update differential diagnosis after initial question
+        updateDifferentialDiagnosis([doctorMessage])
         
         // Start streaming the doctor question immediately
         streamText(question, 'doctor', () => {
@@ -341,6 +349,9 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
         // Generate doctor thought after patient response
         generateDoctorThought("Analyzing patient response", session.conversation)
         
+        // Update differential diagnosis after patient response
+        updateDifferentialDiagnosis(updatedConversation)
+        
         // Start streaming the patient response immediately
         streamText(patientResponseText, 'patient', () => {
           // After streaming completes, add to conversation
@@ -350,84 +361,116 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
           }
           onSessionUpdate(updatedSession)
           clearStreaming()
-        })
-        
-        // Wait for patient speech to complete before generating doctor's next question
-        setTimeout(async () => {
-          try {
-            setConversationStatus('doctor-thinking')
-            console.log('Generating next doctor question after patient response')
-            
-            // Generate next doctor question
-            const nextDoctorResponse = await fetch("/api/learning/doctor-question", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ context, conversation: updatedConversation }),
-            })
-
-            if (!nextDoctorResponse.ok) {
-              // Add error message to conversation
-              const errorMessage: LearningConversationMessage = {
-                role: "doctor",
-                content: "⚠️ Doctor could not respond. Please retry.",
-                timestamp: new Date().toISOString(),
+          
+          // Wait for speech to complete before checking termination
+          waitForSpeechCompletion(() => {
+            // Check if conversation should be terminated after patient response
+            checkConversationTermination(updatedConversation).then(shouldTerminate => {
+              if (shouldTerminate) {
+                console.log('Conversation terminated - diagnosis ready')
+                setIsDiagnosisReady(true)
+                setShowDiagnosisModal(true)
+                setConversationStatus('diagnosis-ready')
+                return // Stop the conversation flow
               }
               
-              const errorSession = {
-                ...session,
-                conversation: [...updatedConversation, errorMessage],
+              // Only continue if not terminated
+              if (!shouldTerminate) {
+                // Continue with next doctor question generation
+                continueWithNextDoctorQuestion(updatedConversation)
               }
-              onSessionUpdate(errorSession)
-              setConversationStatus('idle')
-              return
-            }
-
-            const { question: nextQuestion, explanation: nextExplanation } = await nextDoctorResponse.json()
-
-            const nextDoctorMessage: LearningConversationMessage = {
-              role: "doctor",
-              content: nextQuestion,
-              explanation: nextExplanation,
-              timestamp: new Date().toISOString(),
-            }
-
-            setConversationStatus('idle')
-
-            // Start streaming the next doctor question
-            streamText(nextQuestion, 'doctor', () => {
-              // After streaming completes, add to conversation
-              const finalUpdatedSession = {
-                ...session,
-                conversation: [...updatedConversation, nextDoctorMessage],
-              }
-              onSessionUpdate(finalUpdatedSession)
-              clearStreaming()
             })
-            
-          } catch (error) {
-            console.error("Error generating next doctor question:", error)
-            setConversationStatus('idle')
-            
-            // Add error message to conversation
-            const errorMessage: LearningConversationMessage = {
-              role: "doctor",
-              content: "⚠️ Doctor could not respond. Please retry.",
-              timestamp: new Date().toISOString(),
-            }
-            
-            const errorSession = {
-              ...session,
-              conversation: [...updatedConversation, errorMessage],
-            }
-            onSessionUpdate(errorSession)
-          }
-        }, estimatedPatientSpeechDuration + 2000) // Generate next question after patient speech + 2 seconds
+          })
+        })
+        
+        // Old timeout logic removed - now handled in the callback above
       }
     } catch (error) {
       console.error("Error continuing conversation:", error)
     } finally {
       setIsProcessing(false)
     }
+  }
+
+  // Wait for speech completion before proceeding
+  const waitForSpeechCompletion = (callback: () => void) => {
+    const checkSpeechStatus = () => {
+      const isQueueEmpty = speechQueueRef.current.length === 0
+      const isNotPlaying = !isPlayingSpeechRef.current
+      const isNotPaused = !isAudioPaused
+      
+      console.log(`Checking speech status - Queue empty: ${isQueueEmpty}, Not playing: ${isNotPlaying}, Not paused: ${isNotPaused}`)
+      
+      if (isQueueEmpty && isNotPlaying && isNotPaused) {
+        console.log('Speech completed, proceeding with diagnosis check')
+        callback()
+      } else {
+        // Check again in 200ms
+        setTimeout(checkSpeechStatus, 200)
+      }
+    }
+    
+    // Start checking immediately
+    checkSpeechStatus()
+  }
+
+  // Calculate real-time case progress metrics
+  const calculateCaseProgress = () => {
+    // Use current duration if diagnosis is ready (timer stopped)
+    let duration = currentDuration
+    if (!isDiagnosisReady) {
+      // Calculate duration only if diagnosis is not ready
+      const now = new Date()
+      const durationMs = now.getTime() - sessionStartTime.getTime()
+      const minutes = Math.floor(durationMs / 60000)
+      const seconds = Math.floor((durationMs % 60000) / 1000)
+      duration = `${minutes}:${seconds.toString().padStart(2, '0')}`
+    }
+    
+    // Count questions asked (doctor messages)
+    const questionsAsked = session.conversation.filter(msg => msg.role === 'doctor').length
+    
+    // Calculate key findings from conversation content
+    const keyFindings = calculateKeyFindings()
+    
+    return {
+      duration,
+      questionsAsked,
+      keyFindings
+    }
+  }
+
+  // Calculate key findings from conversation content
+  const calculateKeyFindings = () => {
+    const findings = new Set<string>()
+    
+    // Extract key medical terms and findings from conversation
+    const medicalTerms = [
+      'pain', 'fever', 'nausea', 'vomiting', 'headache', 'dizziness', 'fatigue',
+      'shortness of breath', 'chest pain', 'abdominal pain', 'back pain',
+      'swelling', 'rash', 'bleeding', 'weight loss', 'weight gain',
+      'hypertension', 'diabetes', 'allergy', 'medication', 'surgery',
+      'family history', 'smoking', 'alcohol', 'exercise', 'diet'
+    ]
+    
+    session.conversation.forEach(msg => {
+      const content = msg.content.toLowerCase()
+      medicalTerms.forEach(term => {
+        if (content.includes(term)) {
+          findings.add(term)
+        }
+      })
+    })
+    
+    // Also count differential diagnosis items
+    findings.add(`Differential diagnosis: ${differentialDiagnosis.length} conditions`)
+    
+    // Count symptoms mentioned
+    if (medicalCase?.symptoms) {
+      findings.add(`Symptoms: ${medicalCase.symptoms.length} reported`)
+    }
+    
+    return findings.size
   }
 
   const handleSendQuestion = async () => {
@@ -763,6 +806,146 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
     setStreamingMessage(null)
   }
 
+  // Update differential diagnosis based on conversation
+  const updateDifferentialDiagnosis = async (conversation: LearningConversationMessage[]) => {
+    try {
+      const context = {
+        caseId: session.caseId,
+        disease: session.disease,
+        symptoms: medicalCase?.symptoms || [],
+        patientProfile: session.patientProfile,
+        conversationHistory: conversation,
+        nurseReport: medicalCase?.nurseReport || null
+      }
+
+      const updatedDiagnosis = await differentialDiagnosisService.generateDifferentialDiagnosis(context)
+      setDifferentialDiagnosis(updatedDiagnosis)
+      console.log('Updated differential diagnosis:', updatedDiagnosis)
+    } catch (error) {
+      console.error('Error updating differential diagnosis:', error)
+    }
+  }
+
+  // Continue with next doctor question generation
+  const continueWithNextDoctorQuestion = async (updatedConversation: LearningConversationMessage[]) => {
+    try {
+      setConversationStatus('doctor-thinking')
+      console.log('Generating next doctor question after patient response')
+      
+      const context = {
+        caseId: session.caseId,
+        disease: session.disease,
+        symptoms: medicalCase?.symptoms || [],
+        patientProfile: session.patientProfile,
+        conversationHistory: updatedConversation,
+      }
+      
+      // Generate next doctor question
+      const nextDoctorResponse = await fetch("/api/learning/doctor-question", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ context, conversation: updatedConversation }),
+      })
+
+      if (!nextDoctorResponse.ok) {
+        // Add error message to conversation
+        const errorMessage: LearningConversationMessage = {
+          role: "doctor",
+          content: "⚠️ Doctor could not respond. Please retry.",
+          timestamp: new Date().toISOString(),
+        }
+        
+        const errorSession = {
+          ...session,
+          conversation: [...updatedConversation, errorMessage],
+        }
+        onSessionUpdate(errorSession)
+        setConversationStatus('idle')
+        return
+      }
+
+      const { question: nextQuestion, explanation: nextExplanation } = await nextDoctorResponse.json()
+
+      const nextDoctorMessage: LearningConversationMessage = {
+        role: "doctor",
+        content: nextQuestion,
+        explanation: nextExplanation,
+        timestamp: new Date().toISOString(),
+      }
+
+      setConversationStatus('idle')
+
+      // Update differential diagnosis after next doctor question
+      updateDifferentialDiagnosis([...updatedConversation, nextDoctorMessage])
+
+      // Start streaming the next doctor question
+      streamText(nextQuestion, 'doctor', () => {
+        // After streaming completes, add to conversation
+        const finalUpdatedSession = {
+          ...session,
+          conversation: [...updatedConversation, nextDoctorMessage],
+        }
+        onSessionUpdate(finalUpdatedSession)
+        clearStreaming()
+      })
+      
+    } catch (error) {
+      console.error("Error generating next doctor question:", error)
+      setConversationStatus('idle')
+      
+      // Add error message to conversation
+      const errorMessage: LearningConversationMessage = {
+        role: "doctor",
+        content: "⚠️ Doctor could not respond. Please retry.",
+        timestamp: new Date().toISOString(),
+      }
+      
+      const errorSession = {
+        ...session,
+        conversation: [...updatedConversation, errorMessage],
+      }
+      onSessionUpdate(errorSession)
+    }
+  }
+
+  // Check if conversation should be terminated
+  const checkConversationTermination = async (conversation: LearningConversationMessage[]) => {
+    try {
+      const context = {
+        caseId: session.caseId,
+        disease: session.disease,
+        symptoms: medicalCase?.symptoms || [],
+        patientProfile: session.patientProfile,
+        conversationHistory: conversation,
+        nurseReport: medicalCase?.nurseReport || null
+      }
+
+      const decision = await conversationTerminationService.shouldTerminateConversation(context)
+      setTerminationDecision(decision)
+      
+      if (decision.shouldTerminate && decision.diagnosticClarity === 'sufficient') {
+        console.log('Conversation should be terminated - sufficient clinical information gathered')
+        setIsDiagnosisReady(true)
+        setConversationStatus('diagnosis-ready')
+        
+        // Update session to mark as complete
+        const updatedSession = {
+          ...session,
+          conversation: conversation,
+          isComplete: true,
+        }
+        onSessionUpdate(updatedSession)
+        
+        return true
+      }
+      
+      return false
+    } catch (error) {
+      console.error('Error checking conversation termination:', error)
+      return false
+    }
+  }
+
   // Generate real-time doctor thoughts
   const generateDoctorThought = async (context: string, conversationHistory: any[]) => {
     if (isGeneratingThought) return
@@ -916,6 +1099,21 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
     }
   }, [doctorThoughts.length, currentThought])
 
+  // Update duration in real-time (stops when diagnosis is ready)
+  useEffect(() => {
+    // Don't update timer if diagnosis is ready
+    if (isDiagnosisReady) {
+      return
+    }
+
+    const interval = setInterval(() => {
+      const progress = calculateCaseProgress()
+      setCurrentDuration(progress.duration)
+    }, 1000) // Update every second
+
+    return () => clearInterval(interval)
+  }, [sessionStartTime, session.conversation.length, differentialDiagnosis.length, isDiagnosisReady])
+
   const toggleSection = (section: keyof typeof collapsedSections) => {
     setCollapsedSections(prev => ({
       ...prev,
@@ -1001,16 +1199,29 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
           <div className="flex items-center gap-3">
             {/* Conversation Status Badge */}
             {conversationStatus !== 'idle' && (
-              <Badge className={`${
-                conversationStatus === 'doctor-thinking' ? 'bg-blue-600' :
-                conversationStatus === 'patient-responding' ? 'bg-green-600' :
-                'bg-amber-600'
-              } text-white`}>
-                {conversationStatus === 'doctor-thinking' && 'Doctor Thinking...'}
-                {conversationStatus === 'patient-responding' && 'Patient Responding...'}
-                {conversationStatus === 'paused' && 'Paused'}
-              </Badge>
+              <>
+                {conversationStatus === 'diagnosis-ready' ? (
+                  <button
+                    onClick={() => setShowDiagnosisModal(true)}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 rounded-full text-sm font-medium transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCircle size={14} />
+                    Diagnosis Ready!
+                  </button>
+                ) : (
+                  <Badge className={`${
+                    conversationStatus === 'doctor-thinking' ? 'bg-blue-600' :
+                    conversationStatus === 'patient-responding' ? 'bg-green-600' :
+                    'bg-amber-600'
+                  } text-white`}>
+                    {conversationStatus === 'doctor-thinking' && 'Doctor Thinking...'}
+                    {conversationStatus === 'patient-responding' && 'Patient Responding...'}
+                    {conversationStatus === 'paused' && 'Paused'}
+                  </Badge>
+                )}
+              </>
             )}
+            
             
             {/* Conversation Controls */}
             <button
@@ -1591,20 +1802,219 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
             <div className="space-y-2.5">
               <div className="flex justify-between text-sm">
                 <span className={isDarkMode ? 'text-gray-400' : 'text-gray-600'}>Duration:</span>
-                <span className={`font-semibold ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>2:45</span>
+                <span className={`font-semibold ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>{currentDuration}</span>
               </div>
               <div className="flex justify-between text-sm">
                 <span className={isDarkMode ? 'text-gray-400' : 'text-gray-600'}>Questions Asked:</span>
-                <span className={`font-semibold ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>3/15</span>
-              </div>
-              <div className="flex justify-between text-sm">
-                <span className={isDarkMode ? 'text-gray-400' : 'text-gray-600'}>Key Findings:</span>
-                <span className={`font-semibold ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>5</span>
+                <span className={`font-semibold ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>{session.conversation.filter(msg => msg.role === 'doctor').length}</span>
               </div>
             </div>
           </div>
         </div>
       </div>
+
+      {/* Diagnosis Ready Modal */}
+      {showDiagnosisModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          {/* Blurred Background */}
+          <div 
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            onClick={() => setShowDiagnosisModal(false)}
+          />
+          
+          {/* Modal Card */}
+          <div className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-slate-700">
+            {/* Header */}
+            <div className="sticky top-0 bg-gradient-to-r from-emerald-500 to-emerald-600 text-white p-6 rounded-t-2xl">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
+                    <CheckCircle className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-2xl font-bold">Diagnosis Ready!</h2>
+                    <p className="text-emerald-100">Sufficient clinical information gathered</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowDiagnosisModal(false)}
+                  className="w-8 h-8 bg-white/20 rounded-full flex items-center justify-center hover:bg-white/30 transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Content */}
+            <div className="p-6 space-y-6">
+              {/* Patient Summary */}
+              <div className="bg-gray-50 dark:bg-slate-800 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <User className="w-5 h-5 text-blue-600" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Patient Summary</h3>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400">Name</p>
+                    <p className="font-medium text-gray-900 dark:text-white">{medicalCase?.name || 'Patient'}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400">Age</p>
+                    <p className="font-medium text-gray-900 dark:text-white">{medicalCase?.age || session.patientProfile?.age || 'Not specified'}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400">Gender</p>
+                    <p className="font-medium text-gray-900 dark:text-white">{medicalCase?.gender || session.patientProfile?.gender || 'Not specified'}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400">Occupation</p>
+                    <p className="font-medium text-gray-900 dark:text-white">{medicalCase?.occupation || session.patientProfile?.occupation || 'Not specified'}</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Chief Complaint & Presentation */}
+              <div className="bg-blue-50 dark:bg-blue-900/20 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <Stethoscope className="w-5 h-5 text-blue-600" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Chief Complaint & Presentation</h3>
+                </div>
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mb-1">Primary Complaint</p>
+                    <p className="font-medium text-gray-900 dark:text-white">{medicalCase?.chiefComplaint || medicalCase?.symptoms?.[0] || 'Not specified'}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mb-1">Key Symptoms</p>
+                    <div className="flex flex-wrap gap-2">
+                      {(medicalCase?.symptoms || []).map((symptom: string, index: number) => (
+                        <span key={index} className="px-3 py-1 bg-blue-100 dark:bg-blue-800 text-blue-800 dark:text-blue-200 rounded-full text-sm">
+                          {symptom}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Key Findings from Conversation */}
+              <div className="bg-amber-50 dark:bg-amber-900/20 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <Brain className="w-5 h-5 text-amber-600" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Key Clinical Findings</h3>
+                </div>
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">Conversation Highlights</p>
+                    <div className="bg-white dark:bg-slate-800 rounded-lg p-3 max-h-32 overflow-y-auto">
+                      <div className="space-y-2">
+                        {session.conversation.slice(-3).map((msg, index) => (
+                          <div key={index} className={`text-sm ${msg.role === 'doctor' ? 'text-blue-700 dark:text-blue-300' : 'text-green-700 dark:text-green-300'}`}>
+                            <span className="font-medium">{msg.role === 'doctor' ? 'Doctor:' : 'Patient:'}</span> {msg.content}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Differential Diagnosis */}
+              <div className="bg-emerald-50 dark:bg-emerald-900/20 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <Target className="w-5 h-5 text-emerald-600" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Differential Diagnosis</h3>
+                </div>
+                <div className="space-y-3">
+                  {differentialDiagnosis.map((diagnosis, index) => (
+                    <div key={index} className="bg-white dark:bg-slate-800 rounded-lg p-4">
+                      <div className="flex justify-between items-start mb-2">
+                        <h4 className="font-semibold text-gray-900 dark:text-white">{diagnosis.condition}</h4>
+                        <span className="text-lg font-bold text-emerald-600">{diagnosis.probability}%</span>
+                      </div>
+                      <div className="w-full bg-gray-200 dark:bg-slate-700 rounded-full h-2 mb-2">
+                        <div
+                          className="bg-gradient-to-r from-emerald-500 to-emerald-600 h-2 rounded-full transition-all"
+                          style={{ width: `${diagnosis.probability}%` }}
+                        />
+                      </div>
+                      <p className="text-sm text-gray-600 dark:text-gray-400">{diagnosis.reason}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Case Statistics */}
+              <div className="bg-indigo-50 dark:bg-indigo-900/20 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <Clock className="w-5 h-5 text-indigo-600" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Case Statistics</h3>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="text-center">
+                    <p className="text-2xl font-bold text-indigo-600">{currentDuration}</p>
+                    <p className="text-sm text-gray-600 dark:text-gray-400">Duration</p>
+                  </div>
+                  <div className="text-center">
+                    <p className="text-2xl font-bold text-indigo-600">{session.conversation.filter(msg => msg.role === 'doctor').length}</p>
+                    <p className="text-sm text-gray-600 dark:text-gray-400">Questions Asked</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Next Steps */}
+              <div className="bg-purple-50 dark:bg-purple-900/20 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <Activity className="w-5 h-5 text-purple-600" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Recommended Next Steps</h3>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-start gap-3">
+                    <div className="w-6 h-6 bg-purple-100 dark:bg-purple-800 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
+                      <span className="text-xs font-bold text-purple-600">1</span>
+                    </div>
+                    <p className="text-sm text-gray-700 dark:text-gray-300">Order appropriate diagnostic tests based on differential diagnosis</p>
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <div className="w-6 h-6 bg-purple-100 dark:bg-purple-800 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
+                      <span className="text-xs font-bold text-purple-600">2</span>
+                    </div>
+                    <p className="text-sm text-gray-700 dark:text-gray-300">Consider immediate interventions if red flags are present</p>
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <div className="w-6 h-6 bg-purple-100 dark:bg-purple-800 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
+                      <span className="text-xs font-bold text-purple-600">3</span>
+                    </div>
+                    <p className="text-sm text-gray-700 dark:text-gray-300">Refer to appropriate specialist if needed</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-gray-200 dark:border-slate-700">
+                <button
+                  onClick={() => {
+                    setShowDiagnosisModal(false)
+                    // Navigate to main learning mode page
+                    window.location.href = '/learning-mode'
+                  }}
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 px-6 rounded-xl transition-colors flex items-center justify-center gap-2"
+                >
+                  <CheckCircle className="w-5 h-5" />
+                  Complete Case
+                </button>
+                <button
+                  onClick={() => setShowDiagnosisModal(false)}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded-xl transition-colors flex items-center justify-center gap-2"
+                >
+                  <BookOpen className="w-5 h-5" />
+                  Study Case More
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
