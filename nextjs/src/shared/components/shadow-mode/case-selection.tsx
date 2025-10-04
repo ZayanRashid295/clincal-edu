@@ -35,6 +35,7 @@ interface CaseSelectionProps {
   cases: MedicalCase[];
   isLoading: boolean;
   error: string | null;
+  onBack?: () => void;
 }
 
 export default function CaseSelection({
@@ -43,6 +44,7 @@ export default function CaseSelection({
   cases,
   isLoading,
   error,
+  onBack,
 }: CaseSelectionProps) {
   // Using props from parent instead of global context
   const [filteredCases, setFilteredCases] = useState<MedicalCase[]>([]);
@@ -149,6 +151,16 @@ export default function CaseSelection({
       <div className="max-w-7xl mx-auto space-y-6">
         {/* Header */}
         <div className="text-center space-y-4">
+          {onBack && (
+            <div className="flex justify-start mb-4">
+              <button
+                onClick={onBack}
+                className="text-blue-600 hover:text-blue-700 font-medium flex items-center gap-2"
+              >
+                ← Back to Options
+              </button>
+            </div>
+          )}
           <h1 className="text-4xl font-bold text-foreground">
             Shadow Mode Learning
           </h1>

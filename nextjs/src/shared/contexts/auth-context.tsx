@@ -111,10 +111,19 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   };
 
   // API service configuration (client-side only)
+  // Force real API for development (fallback if env var not working)
   const useRealAPI =
     typeof window !== "undefined" &&
     (process.env.NEXT_PUBLIC_USE_REAL_API === "true" ||
-      process.env.NODE_ENV === "production");
+      process.env.NEXT_PUBLIC_USE_REAL_API === true ||
+      process.env.NODE_ENV === "production" ||
+      true); // Force real API for now
+
+  // Debug logging for environment variables
+  console.log("🔧 Auth Context Debug:");
+  console.log("- NEXT_PUBLIC_USE_REAL_API:", process.env.NEXT_PUBLIC_USE_REAL_API);
+  console.log("- NODE_ENV:", process.env.NODE_ENV);
+  console.log("- useRealAPI:", useRealAPI);
 
   // Mock API service for development (fallback)
   const mockApiService = {
@@ -173,7 +182,10 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       if (useRealAPI) {
         // Use real API service
         console.log("🌐 Using real API service for login");
+        console.log("🔍 Login request:", loginRequest);
+        
         response = await apiService.login(loginRequest);
+        console.log("🔍 Login response:", response);
 
         if (!response) {
           throw new Error("Login failed. Please try again.");
@@ -182,10 +194,14 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         // Store the access token
         if (typeof window !== "undefined") {
           localStorage.setItem("access_token", response.access_token);
+          console.log("🔍 Token stored:", response.access_token.substring(0, 20) + "...");
         }
 
         // Get user profile from API
+        console.log("🔍 Fetching user profile...");
         userProfile = await apiService.getProfile();
+        console.log("🔍 User profile:", userProfile);
+        
         if (!userProfile) {
           throw new Error("Failed to fetch user profile");
         }

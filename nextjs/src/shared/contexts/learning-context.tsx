@@ -10,12 +10,14 @@ import React, {
 } from "react";
 import { MedicalCase } from "@/shared/types/learning.types";
 import { learningService } from "@/shared/services/learning/learning.service";
+import { useAuth } from "./auth-context";
 
 interface LearningContextType {
   cases: MedicalCase[];
   isLoading: boolean;
   error: string | null;
   loadCases: () => Promise<void>;
+  reloadCases: () => Promise<void>;
   isLoaded: boolean;
 }
 
@@ -32,6 +34,7 @@ export function LearningProvider({ children }: LearningProviderProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isLoadedRef = useRef(false);
+  const { isAuthenticated, user } = useAuth();
 
   const loadCases = async () => {
     if (isLoadedRef.current) {
@@ -55,16 +58,31 @@ export function LearningProvider({ children }: LearningProviderProps) {
     }
   };
 
-  // Load cases on provider mount
+  const reloadCases = async () => {
+    isLoadedRef.current = false; // Reset loaded state
+    await loadCases();
+  };
+
+  // Load cases when user becomes authenticated
   useEffect(() => {
-    loadCases();
-  }, []);
+    if (isAuthenticated && user && !isLoadedRef.current) {
+      console.log("🔐 User is authenticated, loading learning cases...");
+      loadCases();
+    } else if (!isAuthenticated) {
+      console.log("🔒 User not authenticated, skipping learning cases load");
+      // Reset state when user logs out
+      setCases([]);
+      setError(null);
+      isLoadedRef.current = false;
+    }
+  }, [isAuthenticated, user]);
 
   const value: LearningContextType = {
     cases,
     isLoading,
     error,
     loadCases,
+    reloadCases,
     isLoaded: isLoadedRef.current,
   };
 

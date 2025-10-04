@@ -19,18 +19,29 @@ interface ShadowModeContentProps {
   isFullScreen?: boolean;
 }
 
-type ViewMode = "selection" | "learning";
+type ViewMode = "landing" | "generate" | "nurse-report" | "selection" | "learning";
 
 export default function ShadowModeContent({
   isFullScreen = false,
 }: ShadowModeContentProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>("selection");
+  const [viewMode, setViewMode] = useState<ViewMode>("landing");
   const [selectedCase, setSelectedCase] = useState<MedicalCase | null>(null);
   const [currentSession, setCurrentSession] = useState<LearningSession | null>(
     null
   );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isGeneratingCase, setIsGeneratingCase] = useState(false);
+  const [nurseReportData, setNurseReportData] = useState<any>(null);
+  const [isGeneratingNurseReport, setIsGeneratingNurseReport] = useState(false);
+  
+  // Case generation form state
+  const [caseFormData, setCaseFormData] = useState({
+    specialty: "random",
+    difficultyLevel: "intermediate",
+    rareCase: false,
+    caseType: "any"
+  });
 
   // Local state management for Shadow Mode context
   const [allCases, setAllCases] = useState<MedicalCase[]>([]);
@@ -87,6 +98,127 @@ export default function ShadowModeContent({
     setCurrentSession(session);
   };
 
+  // Case generation handler
+  const handleGenerateCase = async () => {
+    setIsGeneratingCase(true);
+    try {
+      const response = await fetch("/api/cases/generate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          count: 1,
+          specialty: caseFormData.specialty === "random" ? "" : caseFormData.specialty,
+          difficulty: caseFormData.difficultyLevel,
+          forceRare: caseFormData.rareCase,
+          rareProbability: caseFormData.rareCase ? 1.0 : 0.08,
+          caseType: caseFormData.caseType === "any" ? "outpatient" : caseFormData.caseType,
+          useLLM: true
+        }),
+      });
+      
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(`Failed to generate case: ${errorData.details || errorData.error || 'Unknown error'}`);
+      }
+      
+      const data = await response.json();
+      
+      if (data.cases && data.cases.length > 0) {
+        const generatedCase = data.cases[0];
+        
+        if (generatedCase.id) {
+          // Store the generated case in localStorage for nurse report
+          localStorage.setItem('generatedCase', JSON.stringify(generatedCase));
+          
+          // Add the generated case to our cases list
+          setAllCases(prev => [generatedCase, ...prev]);
+          
+          // Navigate to nurse report step first
+          setViewMode("nurse-report");
+          setSelectedCase(generatedCase);
+        } else {
+          throw new Error("Generated case missing ID");
+        }
+      } else {
+        throw new Error("No cases generated");
+      }
+    } catch (error) {
+      console.error("Error generating case:", error);
+      setError(error instanceof Error ? error.message : "Failed to generate case");
+    } finally {
+      setIsGeneratingCase(false);
+    }
+  };
+
+  // Generate nurse report
+  const generateNurseReport = async (medicalCase: any) => {
+    setIsGeneratingNurseReport(true);
+    try {
+      const response = await fetch("/api/learning/nurse-report", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          medicalCase,
+          mode: "learning"
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to generate nurse report");
+      }
+
+      const reportData = await response.json();
+      setNurseReportData(reportData);
+    } catch (error) {
+      console.error("Error generating nurse report:", error);
+      setError(error instanceof Error ? error.message : "Failed to generate nurse report");
+    } finally {
+      setIsGeneratingNurseReport(false);
+    }
+  };
+
+  // Handle proceeding to learning interface
+  const handleProceedToLearning = async () => {
+    if (!selectedCase) return;
+
+    setIsLoading(true);
+    try {
+      // Generate nurse report if not already generated
+      if (!nurseReportData) {
+        await generateNurseReport(selectedCase);
+      }
+
+      // Create a new learning session with proper patient profile
+      const newSession: LearningSession = {
+        id: `session-${Date.now()}`,
+        caseId: selectedCase.id,
+        disease: selectedCase.disease,
+        patientProfile: {
+          name: selectedCase.patientProfile?.name || 'Patient',
+          age: selectedCase.patientProfile?.age || selectedCase.age || 45,
+          gender: selectedCase.patientProfile?.gender || selectedCase.gender || 'Unknown',
+          occupation: selectedCase.patientProfile?.occupation || selectedCase.occupation || 'Unknown'
+        },
+        conversation: [],
+        isComplete: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      setCurrentSession(newSession);
+      setViewMode("learning");
+    } catch (error) {
+      console.error("Error proceeding to learning:", error);
+      setError(error instanceof Error ? error.message : "Failed to proceed to learning");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   // Case loading logic to maintain Shadow Mode context
   useEffect(() => {
     const loadCases = async () => {
@@ -128,6 +260,321 @@ export default function ShadowModeContent({
     );
   }
 
+  // Render landing page
+  if (viewMode === "landing") {
+    return (
+      <div className={containerClass}>
+        <div className={maxWidthClass}>
+          {/* Header */}
+          <div className="text-center space-y-4">
+            <h1 className="text-4xl font-bold text-foreground">
+              Shadow Mode Learning
+            </h1>
+            <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
+              Practice medical interviews with AI-powered patients. Choose how you'd like to begin your learning journey.
+            </p>
+          </div>
+
+          {/* Options */}
+          <div className="grid md:grid-cols-2 gap-6 mt-8">
+            {/* Generate Custom Case */}
+            <div className="bg-gradient-to-br from-blue-50 to-indigo-100 rounded-xl p-8 border border-blue-200 hover:shadow-lg transition-shadow">
+              <div className="text-center space-y-4">
+                <div className="w-16 h-16 bg-blue-600 rounded-full flex items-center justify-center mx-auto">
+                  <span className="text-2xl">🎯</span>
+                </div>
+                <h3 className="text-xl font-semibold text-gray-900">Generate Custom Case</h3>
+                <p className="text-gray-600">
+                  Create a personalized medical case tailored to your learning needs and specialty focus.
+                </p>
+                <button
+                  onClick={() => setViewMode("generate")}
+                  className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded-lg transition-colors"
+                >
+                  Generate Case
+                </button>
+              </div>
+            </div>
+
+            {/* Use Existing Cases */}
+            <div className="bg-gradient-to-br from-green-50 to-emerald-100 rounded-xl p-8 border border-green-200 hover:shadow-lg transition-shadow">
+              <div className="text-center space-y-4">
+                <div className="w-16 h-16 bg-green-600 rounded-full flex items-center justify-center mx-auto">
+                  <span className="text-2xl">📚</span>
+                </div>
+                <h3 className="text-xl font-semibold text-gray-900">Use Existing Cases</h3>
+                <p className="text-gray-600">
+                  Browse and select from our curated collection of medical cases across various specialties.
+                </p>
+                <button
+                  onClick={() => setViewMode("selection")}
+                  className="w-full bg-green-600 hover:bg-green-700 text-white font-semibold py-3 px-6 rounded-lg transition-colors"
+                >
+                  Browse Cases
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Render case generation form
+  if (viewMode === "generate") {
+    return (
+      <div className={containerClass}>
+        <div className={maxWidthClass}>
+          {/* Header */}
+          <div className="text-center space-y-4 mb-8">
+            <button
+              onClick={() => setViewMode("landing")}
+              className="text-blue-600 hover:text-blue-700 font-medium flex items-center gap-2"
+            >
+              ← Back to Options
+            </button>
+            <h1 className="text-3xl font-bold text-foreground">Generate Custom Case</h1>
+            <p className="text-muted-foreground">
+              Configure your case parameters to create a personalized learning experience.
+            </p>
+          </div>
+
+          {/* Generation Form */}
+          <div className="max-w-2xl mx-auto">
+            <div className="bg-white rounded-xl p-6 border border-gray-200 space-y-6">
+              {/* Specialty */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Medical Specialty</label>
+                <select
+                  value={caseFormData.specialty}
+                  onChange={(e) => setCaseFormData(prev => ({ ...prev, specialty: e.target.value }))}
+                  className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                >
+                  <option value="random">Random Specialty</option>
+                  <option value="Cardiology">Cardiology</option>
+                  <option value="Neurology">Neurology</option>
+                  <option value="Gastroenterology">Gastroenterology</option>
+                  <option value="Pulmonology">Pulmonology</option>
+                  <option value="Endocrinology">Endocrinology</option>
+                  <option value="Oncology">Oncology</option>
+                  <option value="Emergency Medicine">Emergency Medicine</option>
+                </select>
+              </div>
+
+              {/* Difficulty */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Difficulty Level</label>
+                <select
+                  value={caseFormData.difficultyLevel}
+                  onChange={(e) => setCaseFormData(prev => ({ ...prev, difficultyLevel: e.target.value }))}
+                  className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                >
+                  <option value="beginner">Beginner</option>
+                  <option value="intermediate">Intermediate</option>
+                  <option value="advanced">Advanced</option>
+                </select>
+              </div>
+
+              {/* Case Type */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Case Type</label>
+                <select
+                  value={caseFormData.caseType}
+                  onChange={(e) => setCaseFormData(prev => ({ ...prev, caseType: e.target.value }))}
+                  className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                >
+                  <option value="any">Any Type</option>
+                  <option value="outpatient">Outpatient</option>
+                  <option value="inpatient">Inpatient</option>
+                  <option value="emergency">Emergency</option>
+                </select>
+              </div>
+
+              {/* Rare Case */}
+              <div className="flex items-center space-x-3">
+                <input
+                  type="checkbox"
+                  id="rareCase"
+                  checked={caseFormData.rareCase}
+                  onChange={(e) => setCaseFormData(prev => ({ ...prev, rareCase: e.target.checked }))}
+                  className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+                />
+                <label htmlFor="rareCase" className="text-sm font-medium text-gray-700">
+                  Generate a rare or unusual case
+                </label>
+              </div>
+
+              {/* Generate Button */}
+              <div className="pt-4">
+                <button
+                  onClick={handleGenerateCase}
+                  disabled={isGeneratingCase}
+                  className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-semibold py-3 px-6 rounded-lg transition-colors flex items-center justify-center gap-2"
+                >
+                  {isGeneratingCase ? (
+                    <>
+                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                      Generating Case...
+                    </>
+                  ) : (
+                    "Generate Case"
+                  )}
+                </button>
+              </div>
+
+              {error && (
+                <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+                  <p className="text-red-600 text-sm">{error}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Render nurse report
+  if (viewMode === "nurse-report" && selectedCase) {
+    return (
+      <div className={containerClass}>
+        <div className={maxWidthClass}>
+          {/* Header */}
+          <div className="text-center space-y-4 mb-8">
+            <button
+              onClick={() => setViewMode("landing")}
+              className="text-blue-600 hover:text-blue-700 font-medium flex items-center gap-2"
+            >
+              ← Back to Options
+            </button>
+            <h1 className="text-3xl font-bold text-foreground">Nurse Report</h1>
+            <p className="text-muted-foreground">
+              Review the nursing assessment before beginning your learning session.
+            </p>
+          </div>
+
+          {/* Nurse Report Content */}
+          <div className="max-w-4xl mx-auto">
+            {isGeneratingNurseReport ? (
+              <div className="bg-white rounded-xl p-8 border border-gray-200 text-center">
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+                <h3 className="text-lg font-semibold text-gray-900 mb-2">Generating Nurse Report</h3>
+                <p className="text-gray-600">Please wait while we prepare the nursing assessment...</p>
+              </div>
+            ) : nurseReportData ? (
+              <div className="bg-white rounded-xl p-6 border border-gray-200 space-y-6">
+                {/* Patient Information */}
+                <div className="border-b pb-4">
+                  <h3 className="text-lg font-semibold text-gray-900 mb-3">Patient Information</h3>
+                  <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div>
+                      <span className="text-gray-600">Name:</span>
+                      <span className="ml-2 font-medium">{selectedCase.patientProfile?.name || 'Patient'}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-600">Age:</span>
+                      <span className="ml-2 font-medium">{selectedCase.patientProfile?.age || 'Not specified'}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-600">Gender:</span>
+                      <span className="ml-2 font-medium">{selectedCase.patientProfile?.gender || 'Not specified'}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-600">Chief Complaint:</span>
+                      <span className="ml-2 font-medium">{selectedCase.symptoms?.[0] || 'Not specified'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Vital Signs */}
+                {nurseReportData.vitalSigns && (
+                  <div className="border-b pb-4">
+                    <h3 className="text-lg font-semibold text-gray-900 mb-3">Vital Signs</h3>
+                    <div className="grid grid-cols-2 gap-4 text-sm">
+                      <div>
+                        <span className="text-gray-600">Blood Pressure:</span>
+                        <span className="ml-2 font-medium">{nurseReportData.vitalSigns.bloodPressure}</span>
+                      </div>
+                      <div>
+                        <span className="text-gray-600">Heart Rate:</span>
+                        <span className="ml-2 font-medium">{nurseReportData.vitalSigns.heartRate} bpm</span>
+                      </div>
+                      <div>
+                        <span className="text-gray-600">Temperature:</span>
+                        <span className="ml-2 font-medium">{nurseReportData.vitalSigns.temperature}</span>
+                      </div>
+                      <div>
+                        <span className="text-gray-600">Respiratory Rate:</span>
+                        <span className="ml-2 font-medium">{nurseReportData.vitalSigns.respiratoryRate} /min</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Clinical Notes */}
+                {nurseReportData.clinicalNotes && (
+                  <div className="border-b pb-4">
+                    <h3 className="text-lg font-semibold text-gray-900 mb-3">Clinical Notes</h3>
+                    <p className="text-gray-700 leading-relaxed">{nurseReportData.clinicalNotes}</p>
+                  </div>
+                )}
+
+                {/* Initial Assessment */}
+                {nurseReportData.initialAssessment && (
+                  <div className="border-b pb-4">
+                    <h3 className="text-lg font-semibold text-gray-900 mb-3">Initial Assessment</h3>
+                    <p className="text-gray-700 leading-relaxed">{nurseReportData.initialAssessment}</p>
+                  </div>
+                )}
+
+                {/* Practice Guidelines */}
+                {nurseReportData.practiceGuidelines && (
+                  <div>
+                    <h3 className="text-lg font-semibold text-gray-900 mb-3">Learning Guidelines</h3>
+                    <p className="text-gray-700 leading-relaxed">{nurseReportData.practiceGuidelines}</p>
+                  </div>
+                )}
+
+                {/* Proceed Button */}
+                <div className="pt-6">
+                  <button
+                    onClick={handleProceedToLearning}
+                    disabled={isLoading}
+                    className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-semibold py-3 px-6 rounded-lg transition-colors flex items-center justify-center gap-2"
+                  >
+                    {isLoading ? (
+                      <>
+                        <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                        Starting Learning Session...
+                      </>
+                    ) : (
+                      "Start Learning Session"
+                    )}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-white rounded-xl p-8 border border-gray-200 text-center">
+                <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                  <span className="text-2xl">📋</span>
+                </div>
+                <h3 className="text-lg font-semibold text-gray-900 mb-2">Ready to Generate Report</h3>
+                <p className="text-gray-600 mb-4">Click the button below to generate the nursing assessment.</p>
+                <button
+                  onClick={() => generateNurseReport(selectedCase)}
+                  disabled={isGeneratingNurseReport}
+                  className="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-semibold py-2 px-4 rounded-lg transition-colors"
+                >
+                  Generate Nurse Report
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Render case selection
   if (viewMode === "selection") {
     return (
@@ -137,6 +584,7 @@ export default function ShadowModeContent({
         cases={allCases}
         isLoading={casesLoading}
         error={casesError}
+        onBack={() => setViewMode("landing")}
       />
     );
   }

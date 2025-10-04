@@ -30,7 +30,13 @@ class LearningService {
     const url = `${this.baseUrl}${endpoint}`;
 
     // Get token from localStorage or context
-    const token = localStorage.getItem("authToken");
+    const token = localStorage.getItem("access_token");
+    
+    // Debug logging
+    console.log("🔍 Learning Service Debug:");
+    console.log("- URL:", url);
+    console.log("- Token exists:", !!token);
+    console.log("- Token preview:", token ? token.substring(0, 20) + "..." : "No token");
 
     const defaultHeaders: HeadersInit = {
       "Content-Type": "application/json",
@@ -38,6 +44,9 @@ class LearningService {
 
     if (token) {
       defaultHeaders.Authorization = `Bearer ${token}`;
+      console.log("- Authorization header set");
+    } else {
+      console.warn("⚠️ No authentication token found!");
     }
 
     const response = await fetch(url, {

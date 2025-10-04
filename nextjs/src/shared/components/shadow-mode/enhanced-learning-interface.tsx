@@ -266,17 +266,13 @@ export function EnhancedLearningInterface({
         conversationHistory: [],
       };
 
-      const response = await fetch(
-        "http://localhost:3000/learning/ai/doctor-question",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            // Authorization: `Bearer ${localStorage.getItem("token")}`, // Temporarily disabled
-          },
-          body: JSON.stringify({ context, conversation: [] }),
-        }
-      );
+      const response = await fetch("/api/learning/doctor-question", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ context, conversation: [] }),
+      });
 
       if (!response.ok) {
         throw new Error("Failed to generate doctor question");
@@ -328,17 +324,13 @@ export function EnhancedLearningInterface({
           conversationHistory: [],
         };
 
-        const doctorResponse = await fetch(
-          "http://localhost:3000/learning/ai/doctor-question",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              // Authorization: `Bearer ${localStorage.getItem("token")}`, // Temporarily disabled
-            },
-            body: JSON.stringify({ context, conversation: [] }),
-          }
-        );
+        const doctorResponse = await fetch("/api/learning/doctor-question", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ context, conversation: [] }),
+        });
 
         if (!doctorResponse.ok) {
           throw new Error("Failed to generate doctor question");
@@ -404,22 +396,18 @@ export function EnhancedLearningInterface({
 
         setConversationStatus("patient-responding");
 
-        const patientResponse = await fetch(
-          "http://localhost:3000/learning/ai/patient-response",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              // Authorization: `Bearer ${localStorage.getItem("token")}`, // Temporarily disabled
-            },
-            body: JSON.stringify({
-              question: lastMessage.content,
-              context,
-              instruction:
-                "Keep responses under 2 sentences and conversational. Be natural and realistic.",
-            }),
-          }
-        );
+        const patientResponse = await fetch("/api/learning/patient-response", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            question: lastMessage.content,
+            context,
+            instruction:
+              "Keep responses under 2 sentences and conversational. Be natural and realistic.",
+          }),
+        });
 
         if (!patientResponse.ok) {
           // Add error message to conversation
@@ -697,21 +685,17 @@ export function EnhancedLearningInterface({
         })),
       };
 
-      const response = await fetch(
-        "http://localhost:3000/learning/ai/aREMOVEDdoctor",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            // Authorization: `Bearer ${localStorage.getItem("token")}`, // Temporarily disabled
-          },
-          body: JSON.stringify({
-            question: studentQuestion,
-            context,
-            conversation: session.conversation,
-          }),
-        }
-      );
+      const response = await fetch("/api/learning/aREMOVEDdoctor", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          question: studentQuestion,
+          context,
+          conversation: session.conversation,
+        }),
+      });
 
       if (!response.ok) {
         throw new Error("Failed to get doctor response");
@@ -1060,6 +1044,7 @@ export function EnhancedLearningInterface({
   // Update differential diagnosis based on conversation
   const updateDifferentialDiagnosis = async (conversation: ChatMessage[]) => {
     try {
+      console.log('🔍 [DIFFERENTIAL DIAGNOSIS] Starting differential diagnosis update...')
       const context = {
         caseId: session.caseId,
         disease: session.disease,
@@ -1069,12 +1054,25 @@ export function EnhancedLearningInterface({
         nurseReport: medicalCase?.nurseReport || null,
       };
 
-      const updatedDiagnosis =
-        await differentialDiagnosisService.generateDifferentialDiagnosis(
-          context
-        );
-      setDifferentialDiagnosis(updatedDiagnosis);
-      console.log("Updated differential diagnosis:", updatedDiagnosis);
+      console.log('📋 [DIFFERENTIAL DIAGNOSIS] Request data:', { context, conversationLength: conversation.length })
+
+      const response = await fetch("/api/learning/differential-diagnosis", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ context, conversation }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to generate differential diagnosis");
+      }
+
+      const { diagnosis } = await response.json();
+      console.log('✅ [DIFFERENTIAL DIAGNOSIS] Generated diagnosis:', diagnosis);
+      
+      setDifferentialDiagnosis(diagnosis);
+      console.log("Updated differential diagnosis:", diagnosis);
     } catch (error) {
       console.error("Error updating differential diagnosis:", error);
     }
@@ -1097,17 +1095,13 @@ export function EnhancedLearningInterface({
       };
 
       // Generate next doctor question
-      const nextDoctorResponse = await fetch(
-        "http://localhost:3000/learning/ai/doctor-question",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            // Authorization: `Bearer ${localStorage.getItem("token")}`, // Temporarily disabled
-          },
-          body: JSON.stringify({ context, conversation: updatedConversation }),
-        }
-      );
+      const nextDoctorResponse = await fetch("/api/learning/doctor-question", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ context, conversation: updatedConversation }),
+      });
 
       if (!nextDoctorResponse.ok) {
         // Add error message to conversation
@@ -1230,21 +1224,18 @@ export function EnhancedLearningInterface({
     setCurrentThought("");
 
     try {
-      const response = await fetch(
-        "http://localhost:3000/learning/ai/doctor-thought",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            // Authorization: `Bearer ${localStorage.getItem("token")}`, // Temporarily disabled
-          },
-          body: JSON.stringify({
-            context,
-            conversation: conversationHistory,
-            currentCase: medicalCase,
-            patientInfo: {
-              age: medicalCase?.age || "Not specified",
-              gender: medicalCase?.gender || "Not specified",
+      const response = await fetch("/api/learning/doctor-thought", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          context,
+          conversation: conversationHistory,
+          currentCase: medicalCase,
+          patientInfo: {
+            age: medicalCase?.age || "Not specified",
+            gender: medicalCase?.gender || "Not specified",
               occupation: medicalCase?.occupation || "Not specified",
             },
             instruction:
@@ -1465,11 +1456,12 @@ export function EnhancedLearningInterface({
 
   return (
     <div
-      className={`h-screen w-screen overflow-hidden flex flex-col transition-colors duration-300 ${
+      className={`h-full w-full overflow-hidden flex flex-col transition-colors duration-300 ${
         isDarkMode
           ? "bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900"
           : "bg-gradient-to-br from-gray-50 via-white to-gray-100"
       }`}
+      style={{ maxHeight: 'calc(100vh - 120px)' }}
     >
       {/* Header */}
       <div
@@ -1647,7 +1639,7 @@ export function EnhancedLearningInterface({
       </div>
 
       {/* Main Content - 3 Column Layout */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex overflow-hidden" style={{ height: 'calc(100% - 80px)' }}>
         {/* Left Column - Video Call & Conversation */}
         <div
           className={`flex-1 flex flex-col border-r transition-colors duration-300 ${
@@ -1658,11 +1650,12 @@ export function EnhancedLearningInterface({
         >
           {/* Video Call Section */}
           <div
-            className={`h-1/2 p-6 border-b transition-colors duration-300 ${
+            className={`p-6 border-b transition-colors duration-300 ${
               isDarkMode
                 ? "bg-slate-900 border-slate-700"
                 : "bg-gray-100 border-gray-200"
             }`}
+            style={{ minHeight: '200px', maxHeight: '250px' }}
           >
             <div className="h-full grid grid-cols-2 gap-4">
               {/* Doctor Video */}
@@ -1677,7 +1670,7 @@ export function EnhancedLearningInterface({
                     : "border-gray-300"
                 }`}
               >
-                <div className="absolute top-4 left-4 px-3 py-1 bg-black bg-opacity-70 text-white text-sm rounded-full font-semibold flex items-center gap-2">
+                <div className="absolute top-4 left-4 px-3 py-1 bg-black bg-opacity-70 text-white text-sm rounded-full font-semibold flex items-center gap-2 z-10">
                   AI Doctor
                   {isSpeaking.doctor && (
                     <div className="flex gap-1">
@@ -1693,16 +1686,16 @@ export function EnhancedLearningInterface({
                     </div>
                   )}
                 </div>
-                <div className="relative">
+                <div className="relative z-0">
                   <div
-                    className={`w-40 h-40 rounded-full border-4 flex items-center justify-center transition-all duration-300 ${
+                    className={`w-24 h-24 rounded-full border-4 flex items-center justify-center transition-all duration-300 ${
                       isSpeaking.doctor
                         ? "bg-blue-600 border-blue-300 shadow-lg shadow-blue-400/50"
                         : "bg-slate-700 border-white"
                     }`}
                   >
                     <div
-                      className={`text-7xl transition-all duration-300 ${
+                      className={`text-4xl transition-all duration-300 ${
                         isSpeaking.doctor ? "animate-pulse" : ""
                       }`}
                     >
@@ -1731,7 +1724,7 @@ export function EnhancedLearningInterface({
                     : "border-gray-300"
                 }`}
               >
-                <div className="absolute top-4 left-4 px-3 py-1 bg-black bg-opacity-70 text-white text-sm rounded-full font-semibold flex items-center gap-2">
+                <div className="absolute top-4 left-4 px-3 py-1 bg-black bg-opacity-70 text-white text-sm rounded-full font-semibold flex items-center gap-2 z-10">
                   AI Patient
                   {isSpeaking.patient && (
                     <div className="flex gap-1">
@@ -1747,16 +1740,16 @@ export function EnhancedLearningInterface({
                     </div>
                   )}
                 </div>
-                <div className="relative">
+                <div className="relative z-0">
                   <div
-                    className={`w-40 h-40 rounded-full border-4 flex items-center justify-center transition-all duration-300 ${
+                    className={`w-24 h-24 rounded-full border-4 flex items-center justify-center transition-all duration-300 ${
                       isSpeaking.patient
                         ? "bg-green-600 border-green-300 shadow-lg shadow-green-400/50"
                         : "bg-slate-700 border-white"
                     }`}
                   >
                     <div
-                      className={`text-7xl transition-all duration-300 ${
+                      className={`text-4xl transition-all duration-300 ${
                         isSpeaking.patient ? "animate-pulse" : ""
                       }`}
                     >
@@ -1777,9 +1770,10 @@ export function EnhancedLearningInterface({
 
           {/* Conversation Transcript */}
           <div
-            className={`h-1/2 flex flex-col transition-colors duration-300 ${
+            className={`flex-1 flex flex-col transition-colors duration-300 ${
               isDarkMode ? "bg-slate-800" : "bg-white"
             }`}
+            style={{ maxHeight: '300px' }}
           >
             <div
               className={`px-6 py-3 border-b flex justify-between items-center transition-colors duration-300 ${
@@ -1967,20 +1961,20 @@ export function EnhancedLearningInterface({
 
         {/* Middle Column - Doctor's Thoughts & Student Input */}
         <div
-          className={`w-[35%] flex flex-col transition-colors duration-300 ${
+          className={`w-[30%] flex flex-col transition-colors duration-300 ${
             isDarkMode ? "bg-slate-850" : "bg-gray-50"
           }`}
         >
           {/* Doctor's Thought Process */}
           <div
-            className={`h-[400px] border-r flex flex-col transition-colors duration-300 ${
+            className={`h-[300px] border-r flex flex-col transition-colors duration-300 ${
               isDarkMode
                 ? "bg-slate-800 border-slate-700"
                 : "bg-white border-gray-200"
             }`}
           >
             <div
-              className={`px-6 py-4 border-b transition-colors duration-300 ${
+              className={`px-4 py-3 border-b transition-colors duration-300 ${
                 isDarkMode ? "border-slate-700" : "border-gray-200"
               }`}
             >
@@ -1995,7 +1989,8 @@ export function EnhancedLearningInterface({
             </div>
             <div
               ref={thoughtsScrollRef}
-              className="h-[320px] overflow-y-auto px-6 py-4 space-y-3 scroll-smooth doctor-thoughts-scroll"
+              className="flex-1 overflow-y-auto px-4 py-3 space-y-3 scroll-smooth doctor-thoughts-scroll"
+              style={{ maxHeight: '200px' }}
             >
               {doctorThoughts.map((thought, idx) => (
                 <div
@@ -2074,7 +2069,7 @@ export function EnhancedLearningInterface({
 
           {/* Student Question Box */}
           <div
-            className={`h-[200px] border-t border-r px-6 py-4 transition-colors duration-300 ${
+            className={`h-[150px] border-t border-r px-4 py-3 transition-colors duration-300 ${
               isDarkMode
                 ? "bg-slate-800 border-slate-700"
                 : "bg-white border-gray-200"
@@ -2139,9 +2134,10 @@ export function EnhancedLearningInterface({
 
         {/* Right Column - Patient Demographics & Nurse Report */}
         <div
-          className={`w-[30%] flex flex-col transition-colors duration-300 ${
+          className={`w-[35%] flex flex-col transition-colors duration-300 ${
             isDarkMode ? "bg-slate-800" : "bg-white"
           }`}
+          style={{ maxWidth: '400px' }}
         >
           <div
             className={`px-6 py-4 border-b transition-colors duration-300 ${
@@ -2156,7 +2152,7 @@ export function EnhancedLearningInterface({
               Patient Information
             </h2>
           </div>
-          <div className="h-[calc(100vh-200px)] overflow-y-auto px-6 py-4 space-y-4 scroll-smooth patient-info-scroll">
+          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4 scroll-smooth patient-info-scroll" style={{ maxHeight: '400px' }}>
             {/* Patient Demographics */}
             <div
               className={`border rounded-lg p-4 transition-colors duration-300 ${
