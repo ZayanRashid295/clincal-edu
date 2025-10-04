@@ -1164,23 +1164,20 @@ export function EnhancedLearningInterface({ session, onSessionUpdate, medicalCas
           ? 'bg-slate-800 border-slate-700' 
           : 'bg-white border-gray-200'
       }`}>
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-4">
           <h1 className={`text-2xl font-bold ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>
             Medical Training Simulator
           </h1>
-          <div className="flex items-center gap-3 text-sm">
-            <span className="px-3 py-1 bg-emerald-600 text-white rounded-full font-semibold">Learning Mode</span>
-            <span className={`px-3 py-1 rounded-full ${
-              isDarkMode 
-                ? 'bg-slate-700 text-gray-300' 
-                : 'bg-gray-200 text-gray-700'
-            }`}>
-              {medicalCase.difficulty || 'Intermediate'}
-            </span>
-            <span className={`${isDarkMode ? 'text-gray-400' : 'text-gray-600'}`}>
-              Case #{medicalCase.id}
-            </span>
-          </div>
+          <span className={`px-3 py-1 bg-emerald-600 text-white rounded-full font-semibold text-sm`}>
+            {medicalCase.title || `Case #${medicalCase.id}`}
+          </span>
+          <span className={`px-3 py-1 rounded-full text-sm ${
+            isDarkMode 
+              ? 'bg-slate-700 text-gray-300' 
+              : 'bg-gray-200 text-gray-700'
+          }`}>
+            {medicalCase.difficulty || 'Intermediate'}
+          </span>
         </div>
         <div className="flex items-center gap-4">
             {/* Theme Toggle */}
