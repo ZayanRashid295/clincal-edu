@@ -135,3 +135,4 @@ If the AI supervisor is unavailable:
 - Check browser console for evaluation logs
 - Monitor network requests to `/api/learning/ai-supervisor`
 - Verify AI supervisor status in the UI panel
+
