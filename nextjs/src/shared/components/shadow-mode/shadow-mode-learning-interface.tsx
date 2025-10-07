@@ -79,16 +79,22 @@ export default function ShadowModeLearningInterface({
     generateDoctorQuestion,
   ]);
 
-  // Monitor messages for AI supervisor evaluation
+  // Monitor messages for AI supervisor evaluation and doctor thought generation
   useEffect(() => {
     const lastMessage = uiState.messages[uiState.messages.length - 1];
-    if (lastMessage && aiSupervisorEnabled) {
+    if (lastMessage) {
       // Evaluate the last message if it's from doctor or student
-      if (lastMessage.role === "doctor" || lastMessage.role === "student") {
+      if (aiSupervisorEnabled && (lastMessage.role === "doctor" || lastMessage.role === "student")) {
         evaluateWithAISupervisor(lastMessage.content, lastMessage.role);
       }
+      
+      // Generate doctor thought after doctor questions
+      if (lastMessage.role === "doctor") {
+        const context = `Doctor asked: "${lastMessage.content}"`;
+        generateDoctorThought(context);
+      }
     }
-  }, [uiState.messages, aiSupervisorEnabled]);
+  }, [uiState.messages, aiSupervisorEnabled, generateDoctorThought]);
 
   const handlePlayConversation = () => {
     if (uiState.isPlaying) {
@@ -122,6 +128,11 @@ export default function ShadowModeLearningInterface({
       // Evaluate the doctor's question with AI supervisor
       await evaluateWithAISupervisor(currentQuestion, "doctor");
       await generatePatientResponse(currentQuestion);
+      
+      // Generate doctor thought after patient response
+      const context = `Patient responded to: "${currentQuestion}"`;
+      await generateDoctorThought(context);
+      
       setCurrentQuestion("");
     }
   };

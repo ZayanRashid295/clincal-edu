@@ -12,15 +12,15 @@ export class ConversationTerminationService {
     // Mock implementation - in real app, this would use AI to analyze conversation completeness
     const conversationLength = context.conversationHistory?.length || 0;
 
-    // Simple heuristic: terminate after 6+ exchanges or if we have enough information
-    const shouldTerminate = conversationLength >= 6;
+    // Simple heuristic: terminate after 10+ exchanges or if we have enough information
+    const shouldTerminate = conversationLength >= 10;
 
     return {
       shouldTerminate,
       diagnosticClarity: shouldTerminate ? "sufficient" : "insufficient",
       reasoning: shouldTerminate
-        ? "Sufficient clinical information gathered for diagnosis"
-        : "More information needed for accurate diagnosis",
+        ? "Sufficient clinical information gathered for diagnosis (10+ questions asked)"
+        : `More information needed for accurate diagnosis (${conversationLength}/10 questions asked)`,
       confidence: shouldTerminate ? 0.85 : 0.3,
     };
   }

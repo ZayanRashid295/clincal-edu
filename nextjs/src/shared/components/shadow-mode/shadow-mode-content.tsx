@@ -13,7 +13,7 @@ import { ArrowLeft, Loader2, AlertCircle } from "lucide-react";
 import { MedicalCase, LearningSession } from "@/shared/types/learning.types";
 import { learningService } from "@/shared/services/learning/learning.service";
 import CaseSelection from "./case-selection";
-import { EnhancedLearningInterface } from "./enhanced-learning-interface";
+import { EnhancedLearningInterface } from "@/components/enhanced-learning-interface";
 
 interface ShadowModeContentProps {
   isFullScreen?: boolean;
