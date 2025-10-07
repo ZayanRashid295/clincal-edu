@@ -65,6 +65,8 @@ import {
   PlayCircle,
   Sun,
   Moon,
+  Shield,
+  Loader2,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 
@@ -94,6 +96,32 @@ export function EnhancedLearningInterface({
   const thoughtsScrollRef = useRef<HTMLDivElement>(null);
   const isUserScrollingRef = useRef(false);
   const lastScrollTopRef = useRef(0);
+
+  // AI Supervisor state
+  const [aiSupervisorEnabled, setAiSupervisorEnabled] = useState<boolean>(true);
+  const [supervisorInterventions, setSupervisorInterventions] = useState<any[]>([]);
+  const [isEvaluating, setIsEvaluating] = useState<boolean>(false);
+
+  // Student Question Toggle state
+  const [studentQuestionMode, setStudentQuestionMode] = useState<boolean>(false);
+  const [studentQuestionInput, setStudentQuestionInput] = useState<string>("");
+
+  // Handle student mode toggle
+  const handleStudentModeToggle = () => {
+    const newMode = !studentQuestionMode;
+    setStudentQuestionMode(newMode);
+    
+    // If turning off student mode, continue with AI doctor
+    if (!newMode && !session.isComplete && !isDiagnosisReady) {
+      console.log("Student mode turned off - resuming AI doctor conversation");
+      // Clear student question input
+      setStudentQuestionInput("");
+      // Small delay to ensure state is updated
+      setTimeout(() => {
+        continueConversation();
+      }, 100);
+    }
+  };
 
   // Enhanced simulation states - using real conversation data
   const [messages, setMessages] = useState<
@@ -315,6 +343,12 @@ export function EnhancedLearningInterface({
     try {
       // If conversation is empty, start with doctor's first question
       if (session.conversation.length === 0) {
+        // If student question mode is enabled, don't auto-generate doctor question
+        if (studentQuestionMode) {
+          console.log("Student question mode enabled - waiting for student input");
+          setIsProcessing(false);
+          return;
+        }
         console.log("Starting conversation with doctor question");
         const context = {
           caseId: session.caseId,
@@ -354,12 +388,6 @@ export function EnhancedLearningInterface({
           `Initial doctor question length: ${doctorTextLength} chars, estimated speech duration: ${doctorSpeechDuration}ms`
         );
 
-        // Generate initial doctor thought
-        generateDoctorThought("Initial patient assessment", []);
-
-        // Update differential diagnosis after initial question
-        updateDifferentialDiagnosis([doctorMessage]);
-
         // Start streaming the doctor question immediately
         streamText(question, "doctor", () => {
           // After streaming completes, add to conversation and start speech
@@ -369,6 +397,9 @@ export function EnhancedLearningInterface({
           };
           onSessionUpdate(updatedSession);
           clearStreaming();
+          
+          // Trigger parallel API calls after doctor question
+          handleParallelAPICalls(doctorMessage, [doctorMessage]);
         });
 
         setIsPlaying(false);
@@ -474,14 +505,7 @@ export function EnhancedLearningInterface({
           `Patient response length: ${patientTextLength} chars, estimated speech duration: ${estimatedPatientSpeechDuration}ms`
         );
 
-        // Generate doctor thought after patient response
-        generateDoctorThought(
-          "Analyzing patient response",
-          session.conversation
-        );
-
-        // Update differential diagnosis after patient response
-        updateDifferentialDiagnosis(updatedConversation);
+        // Note: Doctor thought and differential diagnosis are now handled in parallel API calls
 
         // Start streaming the patient response immediately
         streamText(patientResponseText, "patient", () => {
@@ -1270,10 +1294,389 @@ export function EnhancedLearningInterface({
     }
   };
 
+  const evaluateWithAISupervisor = async (question: string, role: "doctor" | "student") => {
+    if (!aiSupervisorEnabled) return null;
+
+    const startTime = Date.now();
+    setIsEvaluating(true);
+    try {
+      const context = {
+        disease: medicalCase?.disease || session.disease,
+        symptoms: medicalCase?.symptoms || [],
+        patientProfile: medicalCase?.patientProfile || session.patientProfile,
+        conversationHistory: session.conversation || [],
+      };
+
+      const response = await fetch("/api/learning/ai-supervisor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question,
+          role,
+          context,
+        }),
+      });
+
+      const responseTime = Date.now() - startTime;
+      console.log(`🛡️ AI Supervisor API Response Time: ${responseTime}ms`);
+
+      if (!response.ok) {
+        throw new Error("Failed to evaluate with AI supervisor");
+      }
+
+      const { evaluation } = await response.json();
+      
+      if (evaluation.shouldIntervene) {
+        const intervention = {
+          id: `intervention-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          role,
+          question,
+          reason: evaluation.interventionReason,
+          content: evaluation.content,
+        };
+        
+        setSupervisorInterventions(prev => [...prev, intervention]);
+        return intervention;
+      }
+      
+      return null;
+    } catch (error) {
+      console.error("Error evaluating with AI supervisor:", error);
+      return null;
+    } finally {
+      setIsEvaluating(false);
+    }
+  };
+
+  // Parallel API calls after doctor question
+  const handleParallelAPICalls = async (doctorMessage: ChatMessage, conversationHistory: ChatMessage[]) => {
+    const startTime = Date.now();
+    console.log("🚀 Starting parallel API calls after doctor question...");
+
+    // Prepare context for all API calls
+    const context = {
+      caseId: session.caseId,
+      disease: session.disease,
+      symptoms: medicalCase?.symptoms || [],
+      patientProfile: session.patientProfile,
+      conversationHistory: conversationHistory,
+    };
+
+    // Create all API calls as promises
+    const apiCalls = [];
+
+    // 1. AI Supervisor Evaluation
+    if (aiSupervisorEnabled) {
+      apiCalls.push(
+        (async () => {
+          const startTime = Date.now();
+          try {
+            const response = await fetch("/api/learning/ai-supervisor", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                question: doctorMessage.content,
+                role: "doctor",
+                context: {
+                  disease: medicalCase?.disease || session.disease,
+                  symptoms: medicalCase?.symptoms || [],
+                  patientProfile: medicalCase?.patientProfile || session.patientProfile,
+                  conversationHistory: conversationHistory,
+                },
+              }),
+            });
+            const responseTime = Date.now() - startTime;
+            console.log(`🛡️ AI Supervisor API Response Time: ${responseTime}ms`);
+            
+            if (response.ok) {
+              const { evaluation } = await response.json();
+              if (evaluation.shouldIntervene) {
+                const intervention = {
+                  id: `intervention-${Date.now()}`,
+                  timestamp: new Date().toISOString(),
+                  role: "doctor",
+                  question: doctorMessage.content,
+                  reason: evaluation.interventionReason,
+                  content: evaluation.content,
+                };
+                setSupervisorInterventions(prev => [...prev, intervention]);
+              }
+            }
+          } catch (error) {
+            console.error("AI Supervisor API Error:", error);
+          }
+        })()
+      );
+    }
+
+    // 2. Doctor Thought Generation
+    apiCalls.push(
+      (async () => {
+        const startTime = Date.now();
+        try {
+          const response = await fetch("/api/learning/doctor-thought", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              context: "Analyzing patient response",
+              conversation: conversationHistory,
+              currentCase: medicalCase,
+              patientInfo: {
+                age: medicalCase?.age || "Not specified",
+                gender: medicalCase?.gender || "Not specified",
+                occupation: medicalCase?.occupation || "Not specified",
+              },
+              instruction: "Generate a concise one-sentence reasoning thought (max 25 words). Focus on immediate clinical observation or next step.",
+            }),
+          });
+          const responseTime = Date.now() - startTime;
+          console.log(`🧠 Doctor Thought API Response Time: ${responseTime}ms`);
+          
+          if (response.ok) {
+            const { thought } = await response.json();
+            const newThought = {
+              time: new Date().toLocaleTimeString("en-US", {
+                hour: "2-digit",
+                minute: "2-digit",
+                hour12: false,
+              }),
+              thought: thought,
+            };
+            setDoctorThoughts((prev) => [...prev, newThought]);
+            setCurrentThought(thought);
+          }
+        } catch (error) {
+          console.error("Doctor Thought API Error:", error);
+        }
+      })()
+    );
+
+    // 3. Differential Diagnosis Update
+    apiCalls.push(
+      (async () => {
+        const startTime = Date.now();
+        try {
+          const response = await fetch("/api/learning/differential-diagnosis", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              context,
+              conversation: conversationHistory,
+              currentCase: medicalCase,
+            }),
+          });
+          const responseTime = Date.now() - startTime;
+          console.log(`🔍 Differential Diagnosis API Response Time: ${responseTime}ms`);
+          
+          if (response.ok) {
+            const { differentialDiagnosis } = await response.json();
+            setDifferentialDiagnosis(differentialDiagnosis);
+          }
+        } catch (error) {
+          console.error("Differential Diagnosis API Error:", error);
+        }
+      })()
+    );
+
+    // 4. Patient Response Generation
+    apiCalls.push(
+      (async () => {
+        const startTime = Date.now();
+        try {
+          const response = await fetch("/api/learning/patient-response", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              context,
+              conversation: conversationHistory,
+              question: doctorMessage.content,
+            }),
+          });
+          const responseTime = Date.now() - startTime;
+          console.log(`👤 Patient Response API Response Time: ${responseTime}ms`);
+          
+          if (response.ok) {
+            const { response: patientText } = await response.json();
+            const patientMessage: ChatMessage = {
+              id: `patient-${Date.now()}`,
+              role: "patient",
+              content: patientText,
+              timestamp: new Date().toISOString(),
+            };
+            
+            // Update conversation with patient response
+            const updatedConversation = [...conversationHistory, patientMessage];
+            const updatedSession = {
+              ...session,
+              conversation: updatedConversation,
+            };
+            onSessionUpdate(updatedSession);
+            
+            // Generate next doctor question after patient response
+            setTimeout(() => {
+              continueConversation();
+            }, 2000);
+          }
+        } catch (error) {
+          console.error("Patient Response API Error:", error);
+        }
+      })()
+    );
+
+    // Execute all API calls in parallel
+    try {
+      await Promise.all(apiCalls);
+      const totalTime = Date.now() - startTime;
+      console.log(`✅ All parallel API calls completed in: ${totalTime}ms`);
+    } catch (error) {
+      console.error("Error in parallel API calls:", error);
+    }
+  };
+
+  const handleStudentQuestion = async () => {
+    if (!studentQuestionInput.trim() || isProcessing) return;
+
+    setIsProcessing(true);
+    try {
+      // Create student message
+      const studentMessage: ChatMessage = {
+        id: `student-${Date.now()}`,
+        role: "student",
+        content: studentQuestionInput,
+        timestamp: new Date().toISOString(),
+      };
+
+      // Add student message to conversation
+      const updatedConversation = [...session.conversation, studentMessage];
+      const updatedSession = {
+        ...session,
+        conversation: updatedConversation,
+      };
+
+      onSessionUpdate(updatedSession);
+
+      // Trigger parallel API calls for student question
+      const startTime = Date.now();
+      console.log("🚀 Starting parallel API calls after student question...");
+
+      const apiCalls = [];
+
+      // 1. AI Supervisor Evaluation
+      if (aiSupervisorEnabled) {
+        apiCalls.push(
+          (async () => {
+            const startTime = Date.now();
+            try {
+              const response = await fetch("/api/learning/ai-supervisor", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  question: studentQuestionInput,
+                  role: "student",
+                  context: {
+                    disease: medicalCase?.disease || session.disease,
+                    symptoms: medicalCase?.symptoms || [],
+                    patientProfile: medicalCase?.patientProfile || session.patientProfile,
+                    conversationHistory: updatedConversation,
+                  },
+                }),
+              });
+              const responseTime = Date.now() - startTime;
+              console.log(`🛡️ AI Supervisor API Response Time: ${responseTime}ms`);
+              
+              if (response.ok) {
+                const { evaluation } = await response.json();
+                if (evaluation.shouldIntervene) {
+                  const intervention = {
+                    id: `intervention-${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    role: "student",
+                    question: studentQuestionInput,
+                    reason: evaluation.interventionReason,
+                    content: evaluation.content,
+                  };
+                  setSupervisorInterventions(prev => [...prev, intervention]);
+                }
+              }
+            } catch (error) {
+              console.error("AI Supervisor API Error:", error);
+            }
+          })()
+        );
+      }
+
+      // 2. Patient Response Generation
+      apiCalls.push(
+        (async () => {
+          const startTime = Date.now();
+          try {
+            const context = {
+              caseId: session.caseId,
+              disease: session.disease,
+              symptoms: medicalCase?.symptoms || [],
+              patientProfile: session.patientProfile,
+              conversationHistory: updatedConversation,
+            };
+
+            const response = await fetch("/api/learning/patient-response", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                context,
+                conversation: updatedConversation,
+                question: studentQuestionInput,
+              }),
+            });
+            const responseTime = Date.now() - startTime;
+            console.log(`👤 Patient Response API Response Time: ${responseTime}ms`);
+            
+            if (response.ok) {
+              const { response: patientText } = await response.json();
+              const patientMessage: ChatMessage = {
+                id: `patient-${Date.now()}`,
+                role: "patient",
+                content: patientText,
+                timestamp: new Date().toISOString(),
+              };
+              
+              // Update conversation with patient response
+              const finalConversation = [...updatedConversation, patientMessage];
+              const finalSession = {
+                ...updatedSession,
+                conversation: finalConversation,
+              };
+              onSessionUpdate(finalSession);
+            }
+          } catch (error) {
+            console.error("Patient Response API Error:", error);
+          }
+        })()
+      );
+
+      // Execute all API calls in parallel
+      try {
+        await Promise.all(apiCalls);
+        const totalTime = Date.now() - startTime;
+        console.log(`✅ All parallel API calls completed in: ${totalTime}ms`);
+      } catch (error) {
+        console.error("Error in parallel API calls:", error);
+      }
+
+      // Clear student question
+      setStudentQuestionInput("");
+
+    } catch (error) {
+      console.error("Error handling student question:", error);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   // Update messages when conversation changes
   useEffect(() => {
     const conversationMessages = session.conversation.map((msg, index) => ({
-      speaker: msg.role === "doctor" ? "doctor" : "patient",
+      speaker: msg.role === "doctor" ? "doctor" : msg.role === "student" ? "student" : "patient",
       text: msg.content,
       time: new Date(msg.timestamp).toLocaleTimeString("en-US", {
         hour: "2-digit",
@@ -1598,6 +2001,40 @@ export function EnhancedLearningInterface({
               Stop Audio
             </button>
 
+            {/* AI Supervisor Toggle */}
+            <button
+              onClick={() => setAiSupervisorEnabled(!aiSupervisorEnabled)}
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+                aiSupervisorEnabled
+                  ? "bg-green-600 hover:bg-green-700 text-white"
+                  : "bg-gray-600 hover:bg-gray-700 text-white"
+              }`}
+            >
+              <Shield size={14} />
+              AI Supervisor
+            </button>
+
+            {/* Student Question Toggle */}
+            <button
+              onClick={handleStudentModeToggle}
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+                studentQuestionMode
+                  ? "bg-purple-600 hover:bg-purple-700 text-white"
+                  : "bg-gray-600 hover:bg-gray-700 text-white"
+              }`}
+            >
+              <GraduationCap size={14} />
+              Student Mode
+            </button>
+
+            {/* AI Supervisor Status */}
+            {isEvaluating && (
+              <div className="flex items-center gap-2 text-sm text-blue-600">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Evaluating...
+              </div>
+            )}
+
 
             {/* Speaking Indicator */}
             {(isSpeaking.doctor || isSpeaking.patient) && (
@@ -1612,6 +2049,22 @@ export function EnhancedLearningInterface({
                     ? "Doctor Speaking"
                     : "Patient Speaking"}
                 </span>
+              </div>
+            )}
+
+            {/* AI Doctor Resuming Indicator */}
+            {!studentQuestionMode && isProcessing && !isSpeaking.doctor && !isSpeaking.patient && (
+              <div className="flex items-center gap-2 text-sm text-blue-600">
+                <div className="w-2 h-2 bg-blue-400 rounded-full animate-pulse"></div>
+                <span>AI Doctor resuming conversation...</span>
+              </div>
+            )}
+
+            {/* Parallel API Processing Indicator */}
+            {isProcessing && (
+              <div className="flex items-center gap-2 text-sm text-green-600">
+                <div className="w-2 h-2 bg-green-400 rounded-full animate-pulse"></div>
+                <span>Processing parallel API calls...</span>
               </div>
             )}
           </div>
@@ -1831,60 +2284,93 @@ export function EnhancedLearningInterface({
                 </div>
               ) : (
                 <>
-                  {messages.map((msg, idx) => (
-                    <div
-                      key={idx}
-                      className={`flex gap-3 ${
-                        msg.speaker === "patient"
-                          ? "justify-end"
-                          : "justify-start"
-                      }`}
-                    >
-                      <div
-                        className={`max-w-[75%] ${
-                          msg.speaker === "patient" ? "order-2" : ""
-                        }`}
-                      >
+                  {messages.map((msg, idx) => {
+                    // Check if there's an intervention for this message
+                    const intervention = supervisorInterventions.find(
+                      (int) => int.question === msg.text && int.role === (msg.speaker === "student" ? "student" : msg.speaker)
+                    );
+
+                    return (
+                      <div key={idx} className="space-y-2">
                         <div
-                          className={`rounded-lg px-4 py-2 transition-all duration-300 ${
-                            msg.speaker === "doctor"
-                              ? "bg-blue-600 text-white"
-                              : "bg-green-600 text-white"
-                          } ${
-                            (msg.speaker === "doctor" && isSpeaking.doctor) ||
-                            (msg.speaker === "patient" && isSpeaking.patient)
-                              ? "ring-2 ring-opacity-50 animate-pulse"
-                              : ""
+                          className={`flex gap-3 ${
+                            msg.speaker === "patient"
+                              ? "justify-end"
+                              : "justify-start"
                           }`}
                         >
-                          <div className="font-semibold text-xs mb-1 opacity-90 flex items-center gap-2">
-                            {msg.speaker === "doctor"
-                              ? "AI Doctor"
-                              : "AI Patient"}
-                            {((msg.speaker === "doctor" && isSpeaking.doctor) ||
-                              (msg.speaker === "patient" &&
-                                isSpeaking.patient)) && (
-                              <div className="flex gap-1">
-                                <div className="w-1 h-1 bg-white rounded-full animate-pulse"></div>
-                                <div
-                                  className="w-1 h-1 bg-white rounded-full animate-pulse"
-                                  style={{ animationDelay: "0.2s" }}
-                                ></div>
-                                <div
-                                  className="w-1 h-1 bg-white rounded-full animate-pulse"
-                                  style={{ animationDelay: "0.4s" }}
-                                ></div>
+                          <div
+                            className={`max-w-[75%] ${
+                              msg.speaker === "patient" ? "order-2" : ""
+                            }`}
+                          >
+                            <div
+                              className={`rounded-lg px-4 py-2 transition-all duration-300 ${
+                                msg.speaker === "doctor"
+                                  ? "bg-blue-600 text-white"
+                                  : msg.speaker === "student"
+                                  ? "bg-purple-600 text-white"
+                                  : "bg-green-600 text-white"
+                              } ${
+                                (msg.speaker === "doctor" && isSpeaking.doctor) ||
+                                (msg.speaker === "patient" && isSpeaking.patient)
+                                  ? "ring-2 ring-opacity-50 animate-pulse"
+                                  : ""
+                              }`}
+                            >
+                              <div className="font-semibold text-xs mb-1 opacity-90 flex items-center gap-2">
+                                {msg.speaker === "doctor"
+                                  ? "AI Doctor"
+                                  : msg.speaker === "student"
+                                  ? "Student"
+                                  : "AI Patient"}
+                                {((msg.speaker === "doctor" && isSpeaking.doctor) ||
+                                  (msg.speaker === "patient" &&
+                                    isSpeaking.patient)) && (
+                                  <div className="flex gap-1">
+                                    <div className="w-1 h-1 bg-white rounded-full animate-pulse"></div>
+                                    <div
+                                      className="w-1 h-1 bg-white rounded-full animate-pulse"
+                                      style={{ animationDelay: "0.2s" }}
+                                    ></div>
+                                    <div
+                                      className="w-1 h-1 bg-white rounded-full animate-pulse"
+                                      style={{ animationDelay: "0.4s" }}
+                                    ></div>
+                                  </div>
+                                )}
                               </div>
-                            )}
+                              <p className="text-sm">{msg.text}</p>
+                            </div>
+                            <span className="text-xs text-gray-500 mt-1 block px-2">
+                              {msg.time}
+                            </span>
                           </div>
-                          <p className="text-sm">{msg.text}</p>
                         </div>
-                        <span className="text-xs text-gray-500 mt-1 block px-2">
-                          {msg.time}
-                        </span>
+                        
+                        {/* AI Supervisor Intervention */}
+                        {intervention && (
+                          <div className="ml-4 p-3 bg-red-50 dark:bg-red-900/20 border-l-4 border-red-400 rounded-r-lg">
+                            <div className="flex items-center space-x-2 mb-2">
+                              <Shield className="w-4 h-4 text-red-500" />
+                              <span className="font-medium text-sm text-red-700 dark:text-red-300">
+                                AI Supervisor Intervention
+                              </span>
+                              <span className="text-xs text-red-600 dark:text-red-400">
+                                {new Date(intervention.timestamp).toLocaleTimeString()}
+                              </span>
+                            </div>
+                            <p className="text-sm text-red-800 dark:text-red-200 mb-2">
+                              <strong>Issue:</strong> {intervention.reason}
+                            </p>
+                            <p className="text-sm text-red-700 dark:text-red-300">
+                              <strong>Recommendation:</strong> {intervention.content}
+                            </p>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
 
                   {/* Streaming message */}
                   {streamingMessage && (
@@ -2060,6 +2546,132 @@ export function EnhancedLearningInterface({
             </div>
           </div>
 
+          {/* AI Supervisor Panel */}
+          <div
+            className={`h-[200px] border-r flex flex-col transition-colors duration-300 ${
+              isDarkMode
+                ? "bg-slate-800 border-slate-700"
+                : "bg-white border-gray-200"
+            }`}
+          >
+            <div
+              className={`px-4 py-3 border-b transition-colors duration-300 ${
+                isDarkMode ? "border-slate-700" : "border-gray-200"
+              }`}
+            >
+              <h2
+                className={`text-lg font-bold flex items-center gap-2 ${
+                  isDarkMode ? "text-white" : "text-gray-900"
+                }`}
+              >
+                <Shield size={20} className="text-green-400" />
+                AI Supervisor
+                <span
+                  className={`px-2 py-1 text-xs rounded-full ${
+                    aiSupervisorEnabled
+                      ? "bg-green-100 text-green-800"
+                      : "bg-gray-100 text-gray-800"
+                  }`}
+                >
+                  {aiSupervisorEnabled ? "Active" : "Inactive"}
+                </span>
+              </h2>
+            </div>
+            <div
+              className="flex-1 overflow-y-auto px-4 py-3 space-y-3"
+              style={{ maxHeight: '150px' }}
+            >
+              <div className="flex justify-between items-center mb-2">
+                <span className={`text-sm ${isDarkMode ? "text-gray-300" : "text-gray-700"}`}>
+                  Interventions: {supervisorInterventions.length}
+                </span>
+                <button
+                  onClick={() => setAiSupervisorEnabled(!aiSupervisorEnabled)}
+                  className={`px-2 py-1 text-xs rounded ${
+                    aiSupervisorEnabled
+                      ? "bg-green-100 text-green-800 hover:bg-green-200"
+                      : "bg-gray-100 text-gray-800 hover:bg-gray-200"
+                  }`}
+                >
+                  {aiSupervisorEnabled ? "Disable" : "Enable"}
+                </button>
+              </div>
+              
+              {studentQuestionMode && (
+                <div className="mb-2 p-2 bg-purple-50 dark:bg-purple-900/20 rounded text-xs">
+                  <div className="flex items-center gap-1 mb-1">
+                    <GraduationCap className="w-3 h-3 text-purple-500" />
+                    <span className="font-medium text-purple-700 dark:text-purple-300">
+                      Student Mode Active
+                    </span>
+                  </div>
+                  <p className="text-purple-600 dark:text-purple-400">
+                    Students can ask questions directly to the patient
+                  </p>
+                </div>
+              )}
+              
+              {!studentQuestionMode && !session.isComplete && !isDiagnosisReady && (
+                <div className="mb-2 p-2 bg-blue-50 dark:bg-blue-900/20 rounded text-xs">
+                  <div className="flex items-center gap-1 mb-1">
+                    <Stethoscope className="w-3 h-3 text-blue-500" />
+                    <span className="font-medium text-blue-700 dark:text-blue-300">
+                      AI Doctor Active
+                    </span>
+                  </div>
+                  <p className="text-blue-600 dark:text-blue-400">
+                    AI doctor will continue the conversation automatically
+                  </p>
+                </div>
+              )}
+
+              {isProcessing && (
+                <div className="mb-2 p-2 bg-green-50 dark:bg-green-900/20 rounded text-xs">
+                  <div className="flex items-center gap-1 mb-1">
+                    <Loader2 className="w-3 h-3 text-green-500 animate-spin" />
+                    <span className="font-medium text-green-700 dark:text-green-300">
+                      Parallel Processing
+                    </span>
+                  </div>
+                  <p className="text-green-600 dark:text-green-400">
+                    Running AI supervisor, doctor thoughts, and differential diagnosis in parallel
+                  </p>
+                </div>
+              )}
+              
+              {supervisorInterventions.length > 0 && (
+                <div className="space-y-2">
+                  {supervisorInterventions.slice(-3).map((intervention, index) => (
+                    <div
+                      key={intervention.id}
+                      className={`p-2 rounded text-xs ${
+                        isDarkMode
+                          ? "bg-red-900/20 border border-red-800"
+                          : "bg-red-50 border border-red-200"
+                      }`}
+                    >
+                      <div className="flex items-center gap-1 mb-1">
+                        <AlertTriangle className="w-3 h-3 text-red-500" />
+                        <span className="font-medium text-red-700 dark:text-red-300">
+                          {intervention.role}
+                        </span>
+                      </div>
+                      <p className="text-red-600 dark:text-red-400 truncate">
+                        {intervention.reason}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+              
+              {supervisorInterventions.length === 0 && (
+                <p className={`text-sm text-center ${isDarkMode ? "text-gray-400" : "text-gray-500"}`}>
+                  No interventions yet
+                </p>
+              )}
+            </div>
+          </div>
+
           {/* Student Question Box */}
           <div
             className={`h-[150px] border-t border-r px-4 py-3 transition-colors duration-300 ${
@@ -2073,19 +2685,21 @@ export function EnhancedLearningInterface({
                 isDarkMode ? "text-gray-300" : "text-gray-700"
               }`}
             >
-              Ask a Question{" "}
-              {!isPaused && (
+              {studentQuestionMode ? "Ask the Patient" : "Ask a Question"}{" "}
+              {studentQuestionMode ? (
+                <span className="text-purple-500">(Student Mode Active)</span>
+              ) : !isPaused ? (
                 <span className="text-amber-500">(Pause to enable)</span>
-              )}
+              ) : null}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
-                value={studentQuestion}
-                onChange={(e) => setStudentQuestion(e.target.value)}
-                onKeyPress={(e) => e.key === "Enter" && handleSendQuestion()}
-                placeholder="Type your question here..."
-                disabled={!isPaused || isProcessing}
+                value={studentQuestionInput}
+                onChange={(e) => setStudentQuestionInput(e.target.value)}
+                onKeyPress={(e) => e.key === "Enter" && (studentQuestionMode ? handleStudentQuestion() : handleSendQuestion())}
+                placeholder={studentQuestionMode ? "Ask the patient a question..." : "Type your question here..."}
+                disabled={studentQuestionMode ? isProcessing : (!isPaused || isProcessing)}
                 className={`flex-1 px-4 py-2.5 border rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:cursor-not-allowed text-sm transition-colors duration-300 ${
                   isDarkMode
                     ? "bg-slate-700 border-slate-600 disabled:bg-slate-900 text-white placeholder-gray-500"
@@ -2093,9 +2707,13 @@ export function EnhancedLearningInterface({
                 }`}
               />
               <button
-                onClick={handleSendQuestion}
-                disabled={!isPaused || !studentQuestion.trim() || isProcessing}
-                className="px-3 py-2 bg-emerald-600 text-white rounded-md hover:bg-emerald-700 disabled:bg-slate-700 disabled:cursor-not-allowed flex items-center gap-1 font-medium text-sm"
+                onClick={studentQuestionMode ? handleStudentQuestion : handleSendQuestion}
+                disabled={studentQuestionMode ? (!studentQuestionInput.trim() || isProcessing) : (!isPaused || !studentQuestionInput.trim() || isProcessing)}
+                className={`px-3 py-2 text-white rounded-md disabled:cursor-not-allowed flex items-center gap-1 font-medium text-sm ${
+                  studentQuestionMode
+                    ? "bg-purple-600 hover:bg-purple-700 disabled:bg-slate-700"
+                    : "bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-700"
+                }`}
               >
                 {isProcessing ? (
                   <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white"></div>

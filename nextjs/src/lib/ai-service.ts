@@ -173,6 +173,82 @@ Is this question appropriate for gathering diagnostic information and demonstrat
     }
   }
 
+  async evaluateDoctorQuestion(doctorQuestion: string, context: ConversationContext): Promise<AIResponse> {
+    this.checkAPIKey()
+
+    const { disease, conversationHistory } = context
+
+    const conversationContext = conversationHistory.map((msg) => `${msg.role}: ${msg.content}`).join("\n")
+
+    try {
+      const { text } = await generateText({
+        model: openai("gpt-4o-mini"),
+        system: `You are an experienced medical supervisor monitoring an AI doctor's questions in a shadow mode learning session. 
+
+IMPORTANT: You do NOT know the patient's diagnosis. You are evaluating the AI doctor's clinical reasoning and questioning approach based on the conversation so far.
+
+Your job is to determine if the AI doctor's question is:
+1. Relevant to gathering diagnostic information
+2. Appropriate for the clinical context
+3. Helping to narrow down differential diagnoses
+4. Following logical interview flow
+5. Demonstrating good clinical practice
+
+Respond with either:
+- "APPROPRIATE: [brief positive feedback]" if the question is good
+- "INTERVENE: [specific reason why the question is inappropriate, irrelevant, or demonstrates poor clinical practice]" if you need to intervene
+
+Focus on the AI doctor's clinical reasoning process and whether it's following proper medical interview techniques.
+
+Previous conversation:
+${conversationContext}`,
+        prompt: `Evaluate this AI doctor question: "${doctorQuestion}"
+
+Is this question appropriate for gathering diagnostic information and demonstrating good clinical practice?`,
+      })
+
+      const shouldIntervene = text.startsWith("INTERVENE:")
+      const content = text.replace(/^(APPROPRIATE:|INTERVENE:)\s*/, "")
+
+      return {
+        content,
+        confidence: 0.9,
+        shouldIntervene,
+        interventionReason: shouldIntervene ? content : undefined,
+      }
+    } catch (error) {
+      console.error("Error evaluating doctor question:", error)
+      if (error instanceof Error && error.message.includes("API key")) {
+        return {
+          content: "Please add your OpenAI API key in Project Settings to enable AI supervision.",
+          confidence: 0.1,
+          shouldIntervene: true,
+          interventionReason: "API key required for AI evaluation",
+        }
+      }
+      // Fallback to basic evaluation
+      const lowerQuestion = doctorQuestion.toLowerCase()
+      const inappropriatePatterns = ["what's your favorite", "do you like", "unrelated", "personal"]
+      const isInappropriate = inappropriatePatterns.some((pattern) => lowerQuestion.includes(pattern))
+
+      if (isInappropriate) {
+        return {
+          content:
+            "That question is not appropriate for a medical consultation. Please focus on the patient's symptoms and medical history.",
+          confidence: 0.8,
+          shouldIntervene: true,
+          interventionReason: "Question not appropriate for medical assessment",
+        }
+      }
+
+      return {
+        content: "Continue with your assessment.",
+        confidence: 0.7,
+        shouldIntervene: false,
+      }
+    }
+  }
+
   async gradeConversation(conversation: any, medicalCase: any): Promise<ConversationGrading> {
     this.checkAPIKey()
 

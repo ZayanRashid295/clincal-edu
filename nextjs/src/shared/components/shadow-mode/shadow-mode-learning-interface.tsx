@@ -27,6 +27,9 @@ import {
   AlertCircle,
   CheckCircle,
   Clock,
+  Shield,
+  AlertTriangle,
+  Eye,
 } from "lucide-react";
 import { LearningInterfaceProps } from "@/shared/types/learning.types";
 import { useLearningSession } from "@/shared/hooks/useLearningSession";
@@ -59,6 +62,9 @@ export default function ShadowModeLearningInterface({
   });
 
   const [currentQuestion, setCurrentQuestion] = useState<string>("");
+  const [aiSupervisorEnabled, setAiSupervisorEnabled] = useState<boolean>(true);
+  const [supervisorInterventions, setSupervisorInterventions] = useState<any[]>([]);
+  const [isEvaluating, setIsEvaluating] = useState<boolean>(false);
 
   // Auto-generate doctor question when session starts
   useEffect(() => {
@@ -72,6 +78,17 @@ export default function ShadowModeLearningInterface({
     error,
     generateDoctorQuestion,
   ]);
+
+  // Monitor messages for AI supervisor evaluation
+  useEffect(() => {
+    const lastMessage = uiState.messages[uiState.messages.length - 1];
+    if (lastMessage && aiSupervisorEnabled) {
+      // Evaluate the last message if it's from doctor or student
+      if (lastMessage.role === "doctor" || lastMessage.role === "student") {
+        evaluateWithAISupervisor(lastMessage.content, lastMessage.role);
+      }
+    }
+  }, [uiState.messages, aiSupervisorEnabled]);
 
   const handlePlayConversation = () => {
     if (uiState.isPlaying) {
@@ -102,12 +119,18 @@ export default function ShadowModeLearningInterface({
 
   const handlePatientResponse = async () => {
     if (currentQuestion.trim()) {
+      // Evaluate the doctor's question with AI supervisor
+      await evaluateWithAISupervisor(currentQuestion, "doctor");
       await generatePatientResponse(currentQuestion);
       setCurrentQuestion("");
     }
   };
 
   const handleStudentQuestion = async () => {
+    if (uiState.studentQuestion.trim()) {
+      // Evaluate the student's question with AI supervisor
+      await evaluateWithAISupervisor(uiState.studentQuestion, "student");
+    }
     await submitStudentQuestion();
   };
 
@@ -121,50 +144,130 @@ export default function ShadowModeLearningInterface({
     generateDoctorThought(context);
   };
 
-  const renderMessage = (message: any, index: number) => (
-    <div
-      key={message.id || index}
-      className={`flex items-start space-x-3 p-3 rounded-lg ${
-        message.role === "doctor"
-          ? "bg-blue-50 dark:bg-blue-900/20"
-          : message.role === "patient"
-          ? "bg-green-50 dark:bg-green-900/20"
-          : "bg-yellow-50 dark:bg-yellow-900/20"
-      }`}
-    >
-      <div
-        className={`w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-medium ${
-          message.role === "doctor"
-            ? "bg-blue-500"
-            : message.role === "patient"
-            ? "bg-green-500"
-            : "bg-yellow-500"
-        }`}
-      >
-        {message.role === "doctor" ? (
-          <Stethoscope className="w-4 h-4" />
-        ) : message.role === "patient" ? (
-          <User className="w-4 h-4" />
-        ) : (
-          <MessageSquare className="w-4 h-4" />
-        )}
-      </div>
-      <div className="flex-1">
-        <div className="flex items-center space-x-2 mb-1">
-          <span className="font-medium text-sm capitalize">{message.role}</span>
-          <span className="text-xs text-muted-foreground">
-            {new Date(message.timestamp).toLocaleTimeString()}
-          </span>
+  const evaluateWithAISupervisor = async (question: string, role: "doctor" | "student") => {
+    if (!aiSupervisorEnabled) return null;
+
+    setIsEvaluating(true);
+    try {
+      const context = {
+        disease: medicalCase.disease,
+        symptoms: medicalCase.symptoms,
+        patientProfile: medicalCase.patientProfile,
+        conversationHistory: uiState.messages,
+      };
+
+      const response = await fetch("/api/learning/ai-supervisor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question,
+          role,
+          context,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to evaluate with AI supervisor");
+      }
+
+      const { evaluation } = await response.json();
+      
+      if (evaluation.shouldIntervene) {
+        const intervention = {
+          id: `intervention-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          role,
+          question,
+          reason: evaluation.interventionReason,
+          content: evaluation.content,
+        };
+        
+        setSupervisorInterventions(prev => [...prev, intervention]);
+        return intervention;
+      }
+      
+      return null;
+    } catch (error) {
+      console.error("Error evaluating with AI supervisor:", error);
+      return null;
+    } finally {
+      setIsEvaluating(false);
+    }
+  };
+
+  const renderMessage = (message: any, index: number) => {
+    // Check if there's an intervention for this message
+    const intervention = supervisorInterventions.find(
+      (int) => int.question === message.content && int.role === message.role
+    );
+
+    return (
+      <div key={message.id || index} className="space-y-2">
+        <div
+          className={`flex items-start space-x-3 p-3 rounded-lg ${
+            message.role === "doctor"
+              ? "bg-blue-50 dark:bg-blue-900/20"
+              : message.role === "patient"
+              ? "bg-green-50 dark:bg-green-900/20"
+              : "bg-yellow-50 dark:bg-yellow-900/20"
+          }`}
+        >
+          <div
+            className={`w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-medium ${
+              message.role === "doctor"
+                ? "bg-blue-500"
+                : message.role === "patient"
+                ? "bg-green-500"
+                : "bg-yellow-500"
+            }`}
+          >
+            {message.role === "doctor" ? (
+              <Stethoscope className="w-4 h-4" />
+            ) : message.role === "patient" ? (
+              <User className="w-4 h-4" />
+            ) : (
+              <MessageSquare className="w-4 h-4" />
+            )}
+          </div>
+          <div className="flex-1">
+            <div className="flex items-center space-x-2 mb-1">
+              <span className="font-medium text-sm capitalize">{message.role}</span>
+              <span className="text-xs text-muted-foreground">
+                {new Date(message.timestamp).toLocaleTimeString()}
+              </span>
+            </div>
+            <p className="text-sm text-foreground">{message.content}</p>
+            {message.explanation && (
+              <p className="text-xs text-muted-foreground mt-1 italic">
+                {message.explanation}
+              </p>
+            )}
+          </div>
         </div>
-        <p className="text-sm text-foreground">{message.content}</p>
-        {message.explanation && (
-          <p className="text-xs text-muted-foreground mt-1 italic">
-            {message.explanation}
-          </p>
+        
+        {/* AI Supervisor Intervention */}
+        {intervention && (
+          <div className="ml-4 p-3 bg-red-50 dark:bg-red-900/20 border-l-4 border-red-400 rounded-r-lg">
+            <div className="flex items-center space-x-2 mb-2">
+              <Shield className="w-4 h-4 text-red-500" />
+              <span className="font-medium text-sm text-red-700 dark:text-red-300">
+                AI Supervisor Intervention
+              </span>
+              <span className="text-xs text-red-600 dark:text-red-400">
+                {new Date(intervention.timestamp).toLocaleTimeString()}
+              </span>
+            </div>
+            <p className="text-sm text-red-800 dark:text-red-200 mb-2">
+              <strong>Issue:</strong> {intervention.reason}
+            </p>
+            <p className="text-sm text-red-700 dark:text-red-300">
+              <strong>Recommendation:</strong> {intervention.content}
+            </p>
+          </div>
         )}
       </div>
-    </div>
-  );
+    );
+  };
 
   const renderPatientInfo = () => (
     <Card>
@@ -369,6 +472,20 @@ export default function ShadowModeLearningInterface({
             <Button variant="outline" size="sm" onClick={toggleDoctorChat}>
               <Brain className="w-4 h-4" />
             </Button>
+            <Button
+              variant={aiSupervisorEnabled ? "default" : "outline"}
+              size="sm"
+              onClick={() => setAiSupervisorEnabled(!aiSupervisorEnabled)}
+            >
+              <Shield className="w-4 h-4" />
+              AI Supervisor
+            </Button>
+            {isEvaluating && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Evaluating...
+              </div>
+            )}
           </div>
         </div>
 
@@ -521,6 +638,65 @@ export default function ShadowModeLearningInterface({
                         </p>
                       </div>
                     ))
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* AI Supervisor Panel */}
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-lg flex items-center gap-2">
+                  <Shield className="w-5 h-5" />
+                  AI Supervisor
+                  <Badge variant={aiSupervisorEnabled ? "default" : "secondary"}>
+                    {aiSupervisorEnabled ? "Active" : "Inactive"}
+                  </Badge>
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-muted-foreground">
+                      Status
+                    </span>
+                    <Button
+                      variant={aiSupervisorEnabled ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => setAiSupervisorEnabled(!aiSupervisorEnabled)}
+                    >
+                      {aiSupervisorEnabled ? "Disable" : "Enable"}
+                    </Button>
+                  </div>
+                  
+                  <div className="flex justify-between">
+                    <span className="text-sm text-muted-foreground">
+                      Interventions
+                    </span>
+                    <span className="text-sm font-medium">
+                      {supervisorInterventions.length}
+                    </span>
+                  </div>
+                  
+                  {supervisorInterventions.length > 0 && (
+                    <div className="space-y-2 max-h-32 overflow-y-auto">
+                      {supervisorInterventions.slice(-3).map((intervention, index) => (
+                        <div
+                          key={intervention.id}
+                          className="p-2 bg-red-50 dark:bg-red-900/20 rounded text-xs"
+                        >
+                          <div className="flex items-center gap-1 mb-1">
+                            <AlertTriangle className="w-3 h-3 text-red-500" />
+                            <span className="font-medium text-red-700 dark:text-red-300">
+                              {intervention.role}
+                            </span>
+                          </div>
+                          <p className="text-red-600 dark:text-red-400 truncate">
+                            {intervention.reason}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               </CardContent>
