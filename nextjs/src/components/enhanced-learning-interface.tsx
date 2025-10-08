@@ -14,7 +14,7 @@ import type {
 } from "@/shared/types/learning.types";
 import { learningService } from "@/shared/services/learning/learning.service";
 import { sampleCases } from "@/shared/data/sample-cases";
-import {
+import { 
   differentialDiagnosisService,
   type DifferentialDiagnosisItem,
 } from "@/shared/services/learning/differential-diagnosis.service";
@@ -109,6 +109,11 @@ export function EnhancedLearningInterface({
   const [askDoctorQuestion, setAskDoctorQuestion] = useState<string>("");
   const [askDoctorResponse, setAskDoctorResponse] = useState<string>("");
 
+  // Debug and Conversation Mode state
+  const [debugMode, setDebugMode] = useState<boolean>(false);
+  const [conversationMode, setConversationMode] = useState<"auto" | "manual">("auto");
+  const [messageTimings, setMessageTimings] = useState<Map<string, { apiTime: number; speechTime: number }>>(new Map());
+
   // Handle student mode toggle
   const handleStudentModeToggle = () => {
     const newMode = !studentQuestionMode;
@@ -192,9 +197,64 @@ export function EnhancedLearningInterface({
     setAskDoctorResponse("");
   };
 
+  // Debug and Conversation Mode handlers
+  const handleDebugModeToggle = () => {
+    setDebugMode(!debugMode);
+  };
+
+  const handleConversationModeToggle = () => {
+    setConversationMode(conversationMode === "auto" ? "manual" : "auto");
+  };
+
+  const handleContinueConversation = () => {
+    if (session.conversation.length === 0) return;
+    
+    const lastMessage = session.conversation[session.conversation.length - 1];
+    
+    // Auto-continue after doctor questions to generate patient response
+    if (lastMessage.role === "doctor") {
+      continueConversation();
+    }
+    // For patient responses, the next doctor question is already handled
+  };
+
+  // Timing utility functions
+  const recordMessageTiming = (messageId: string, apiTime: number, speechTime: number) => {
+    setMessageTimings(prev => new Map(prev.set(messageId, { apiTime, speechTime })));
+  };
+
+  const getMessageTiming = (messageId: string) => {
+    return messageTimings.get(messageId);
+  };
+
+  // Enhanced API call wrapper with timing
+  const makeAPICall = async (url: string, options: RequestInit, messageId: string, apiName: string) => {
+    const startTime = performance.now();
+    try {
+      const response = await fetch(url, options);
+      const endTime = performance.now();
+      const apiTime = Math.round(endTime - startTime);
+      
+      console.log(`📊 ${apiName} API Response Time: ${apiTime}ms`);
+      
+      // Record API timing
+      setMessageTimings(prev => {
+        const current = prev.get(messageId) || { apiTime: 0, speechTime: 0 };
+        return new Map(prev.set(messageId, { ...current, apiTime }));
+      });
+      
+      return { response, apiTime };
+    } catch (error) {
+      const endTime = performance.now();
+      const apiTime = Math.round(endTime - startTime);
+      console.error(`📊 ${apiName} API Error after ${apiTime}ms:`, error);
+      throw error;
+    }
+  };
+  
   // Enhanced simulation states - using real conversation data
   const [messages, setMessages] = useState<
-    Array<{ speaker: string; text: string; time: string }>
+    Array<{ speaker: string; text: string; time: string; id: string; timing?: { apiTime: number; speechTime: number } }>
   >([]);
   const [isSpeaking, setIsSpeaking] = useState<{
     doctor: boolean;
@@ -212,7 +272,7 @@ export function EnhancedLearningInterface({
   } | null>(null);
   const streamingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [isDarkMode, setIsDarkMode] = useState(true);
-
+  
   // Enhanced speech and conversation states
   const [isAudioPaused, setIsAudioPaused] = useState(false);
   const [conversationStatus, setConversationStatus] = useState<
@@ -229,7 +289,7 @@ export function EnhancedLearningInterface({
   const [sessionStartTime, setSessionStartTime] = useState<Date>(new Date());
   const [currentDuration, setCurrentDuration] = useState<string>("0:00");
   const speechQueueRef = useRef<
-    Array<{ text: string; voice: "doctor" | "patient" }>
+    Array<{ text: string; voice: "doctor" | "patient"; messageId?: string; speechStartTime?: number }>
   >([]);
   const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const isPlayingSpeechRef = useRef(false);
@@ -371,13 +431,26 @@ export function EnhancedLearningInterface({
         conversationHistory: [],
       };
 
-      const response = await fetch("/api/learning/doctor-question", {
+      const doctorMessage: ChatMessage = {
+        id: `doctor-${Date.now()}`,
+        role: "doctor",
+        content: "",
+        explanation: "",
+        timestamp: new Date().toISOString(),
+      };
+
+      const { response, apiTime } = await makeAPICall(
+        "/api/learning/doctor-question",
+        {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+          headers: {
+            "Content-Type": "application/json",
+          },
         body: JSON.stringify({ context, conversation: [] }),
-      });
+        },
+        doctorMessage.id,
+        "Doctor Question"
+      );
 
       if (!response.ok) {
         throw new Error("Failed to generate doctor question");
@@ -385,24 +458,26 @@ export function EnhancedLearningInterface({
 
       const { question, explanation } = await response.json();
 
-      const doctorMessage: ChatMessage = {
-        id: `doctor-${Date.now()}`,
-        role: "doctor",
-        content: question,
-        explanation,
-        timestamp: new Date().toISOString(),
-      };
+      // Update the message with the actual content
+      doctorMessage.content = question;
+      doctorMessage.explanation = explanation;
 
+      // Start streaming the doctor question immediately
+      console.log("🎬 Starting initial doctor question streaming...");
+      streamText(question, "doctor", () => {
+        console.log("🎬 Initial doctor question streaming completed - triggering parallel API calls");
+        // After streaming completes, add to conversation
       const updatedSession = {
         ...session,
         conversation: [doctorMessage],
-      };
+        };
+        onSessionUpdate(updatedSession);
+        clearStreaming();
 
-      onSessionUpdate(updatedSession);
-      
-      // Trigger parallel API calls after initial doctor question
-      console.log("🚀 About to call handleParallelAPICalls for initial doctor question...");
-      handleParallelAPICalls(doctorMessage, [doctorMessage]);
+        // Trigger parallel API calls after initial doctor question
+        console.log("🚀 About to call handleParallelAPICalls for initial doctor question...");
+        handleParallelAPICalls(doctorMessage, [doctorMessage]);
+      }, doctorMessage.id);
     } catch (error) {
       console.error("Error starting conversation:", error);
     } finally {
@@ -468,7 +543,7 @@ export function EnhancedLearningInterface({
         console.log(
           `Initial doctor question length: ${doctorTextLength} chars, estimated speech duration: ${doctorSpeechDuration}ms`
         );
-
+        
         // Start streaming the doctor question immediately
         console.log("🎬 Starting doctor question streaming...");
         streamText(question, "doctor", () => {
@@ -484,7 +559,7 @@ export function EnhancedLearningInterface({
           // Trigger parallel API calls after doctor question
           console.log("🚀 About to call handleParallelAPICalls...");
           handleParallelAPICalls(doctorMessage, [doctorMessage]);
-        });
+        }, doctorMessage.id);
 
         setIsPlaying(false);
         return;
@@ -510,19 +585,31 @@ export function EnhancedLearningInterface({
         };
 
         setConversationStatus("patient-responding");
+        
+        const patientMessage: ChatMessage = {
+          id: `patient-${Date.now()}`,
+          role: "patient",
+          content: "",
+          timestamp: new Date().toISOString(),
+        };
 
-        const patientResponse = await fetch("/api/learning/patient-response", {
+        const { response: patientResponse, apiTime } = await makeAPICall(
+          "/api/learning/patient-response",
+          {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            question: lastMessage.content,
+            headers: {
+              "Content-Type": "application/json",
+            },
+          body: JSON.stringify({ 
+            question: lastMessage.content, 
             context,
-            instruction:
-              "Keep responses under 2 sentences and conversational. Be natural and realistic.",
+              instruction:
+                "Keep responses under 2 sentences and conversational. Be natural and realistic.",
           }),
-        });
+          },
+          patientMessage.id,
+          "Patient Response"
+        );
 
         if (!patientResponse.ok) {
           // Add error message to conversation
@@ -533,7 +620,7 @@ export function EnhancedLearningInterface({
               "⚠️ I'm having trouble responding right now. Could you please ask again?",
             timestamp: new Date().toISOString(),
           };
-
+          
           const updatedSession = {
             ...session,
             conversation: [...session.conversation, errorMessage],
@@ -545,7 +632,7 @@ export function EnhancedLearningInterface({
 
         let { response: patientResponseText, isComplete } =
           await patientResponse.json();
-
+        
         // Truncate response if too long (client-side fallback)
         const sentences = patientResponseText.split(/[.!?]+/);
         if (sentences.length > 2) {
@@ -558,12 +645,8 @@ export function EnhancedLearningInterface({
           isComplete
         );
 
-        const patientMessage: ChatMessage = {
-          id: `patient-${Date.now()}`,
-          role: "patient",
-          content: patientResponseText,
-          timestamp: new Date().toISOString(),
-        };
+        // Update the message with the actual content
+        patientMessage.content = patientResponseText;
 
         const updatedConversation = [...session.conversation, patientMessage];
 
@@ -590,7 +673,7 @@ export function EnhancedLearningInterface({
         );
 
         // Note: Doctor thought and differential diagnosis are now handled in parallel API calls
-
+        
         // Start streaming the patient response immediately
         streamText(patientResponseText, "patient", () => {
           // After streaming completes, add to conversation
@@ -602,30 +685,33 @@ export function EnhancedLearningInterface({
           clearStreaming();
           
           // Note: Parallel API calls are only triggered after doctor questions, not patient responses
-
+          
           // Wait for speech to complete before checking termination
           waitForSpeechCompletion(() => {
+            // Add a small delay to ensure speech timing is recorded
+            setTimeout(() => {
             // Check if conversation should be terminated after patient response
-            checkConversationTermination(updatedConversation).then(
-              (shouldTerminate) => {
-                if (shouldTerminate) {
-                  console.log("Conversation terminated - diagnosis ready");
-                  setIsDiagnosisReady(true);
-                  setShowDiagnosisModal(true);
-                  setConversationStatus("diagnosis-ready");
-                  return; // Stop the conversation flow
-                }
-
-                // Only continue if not terminated
-                if (!shouldTerminate) {
-                  // Continue with next doctor question generation
+              checkConversationTermination(updatedConversation).then(
+                (shouldTerminate) => {
+              if (shouldTerminate) {
+                    console.log("Conversation terminated - diagnosis ready");
+                    setIsDiagnosisReady(true);
+                    setShowDiagnosisModal(true);
+                    setConversationStatus("diagnosis-ready");
+                    return; // Stop the conversation flow
+              }
+              
+              // Only continue if not terminated
+              if (!shouldTerminate) {
+                // Continue with next doctor question generation
                   continueWithNextDoctorQuestion(updatedConversation);
                 }
               }
             );
+            }, 500); // Increased delay to ensure speech timing is recorded
           });
-        });
-
+        }, patientMessage.id);
+        
         // Old timeout logic removed - now handled in the callback above
       }
     } catch (error) {
@@ -659,7 +745,7 @@ export function EnhancedLearningInterface({
         console.log("Audio is playing but marked as paused, fixing state...");
         setIsAudioPaused(false);
       }
-
+      
       if (isQueueEmpty && isNotPlaying && isNotPaused) {
         console.log("Speech completed, proceeding with diagnosis check");
         callback();
@@ -668,7 +754,7 @@ export function EnhancedLearningInterface({
         setTimeout(checkSpeechStatus, 200);
       }
     };
-
+    
     // Start checking immediately
     checkSpeechStatus();
   };
@@ -685,15 +771,15 @@ export function EnhancedLearningInterface({
       const seconds = Math.floor((durationMs % 60000) / 1000);
       duration = `${minutes}:${seconds.toString().padStart(2, "0")}`;
     }
-
+    
     // Count questions asked (doctor messages)
     const questionsAsked = session.conversation.filter(
       (msg) => msg.role === "doctor"
     ).length;
-
+    
     // Calculate key findings from conversation content
     const keyFindings = calculateKeyFindings();
-
+    
     return {
       duration,
       questionsAsked,
@@ -704,7 +790,7 @@ export function EnhancedLearningInterface({
   // Calculate key findings from conversation content
   const calculateKeyFindings = () => {
     const findings = new Set<string>();
-
+    
     // Extract key medical terms and findings from conversation
     const medicalTerms = [
       "pain",
@@ -743,12 +829,12 @@ export function EnhancedLearningInterface({
         }
       });
     });
-
+    
     // Also count differential diagnosis items
     findings.add(
       `Differential diagnosis: ${differentialDiagnosis?.length || 0} conditions`
     );
-
+    
     // Count symptoms mentioned
     if (medicalCase?.symptoms) {
       findings.add(`Symptoms: ${medicalCase.symptoms.length} reported`);
@@ -763,7 +849,7 @@ export function EnhancedLearningInterface({
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       const synth = window.speechSynthesis;
       setSpeechSynthesis(synth);
-
+      
       // Ensure voices are loaded
       const loadVoices = () => {
         const voices = synth.getVoices();
@@ -777,13 +863,13 @@ export function EnhancedLearningInterface({
           );
         }
       };
-
+      
       // Load voices immediately if available
       loadVoices();
-
+      
       // Also listen for voiceschanged event
       synth.addEventListener("voiceschanged", loadVoices);
-
+      
       // Initialize speech synthesis with a dummy utterance (required by some browsers)
       const initSpeech = () => {
         const testUtterance = new SpeechSynthesisUtterance("");
@@ -791,7 +877,7 @@ export function EnhancedLearningInterface({
         synth.speak(testUtterance);
         console.log("Speech synthesis initialized with dummy utterance");
       };
-
+      
       // Initialize on first user interaction
       const handleFirstInteraction = () => {
         initSpeech();
@@ -801,7 +887,7 @@ export function EnhancedLearningInterface({
 
       document.addEventListener("click", handleFirstInteraction);
       document.addEventListener("keydown", handleFirstInteraction);
-
+      
       return () => {
         synth.removeEventListener("voiceschanged", loadVoices);
         document.removeEventListener("click", handleFirstInteraction);
@@ -810,13 +896,21 @@ export function EnhancedLearningInterface({
     }
   }, []);
 
-  // Enhanced speech queue system with real-time streaming
-  const addToSpeechQueue = (text: string, voice: "doctor" | "patient") => {
+  // Enhanced speech queue system with real-time streaming and timing
+  const addToSpeechQueue = (text: string, voice: "doctor" | "patient", messageId?: string) => {
     console.log(
       `Adding to speech queue: ${voice} - "${text.substring(0, 100)}..."`
     );
     console.log(`Queue length before adding: ${speechQueueRef.current.length}`);
-    speechQueueRef.current.push({ text, voice });
+    
+    const speechStartTime = performance.now();
+    speechQueueRef.current.push({ 
+      text, 
+      voice, 
+      messageId,
+      speechStartTime 
+    });
+    
     console.log(`Queue length after adding: ${speechQueueRef.current.length}`);
     processNextInQueue();
   };
@@ -856,7 +950,7 @@ export function EnhancedLearningInterface({
     isPlayingSpeechRef.current = true;
     const utterance = new SpeechSynthesisUtterance(nextItem.text);
     currentUtteranceRef.current = utterance;
-
+    
     // Set voice characteristics based on speaker
     if (nextItem.voice === "doctor") {
       utterance.rate = 0.9;
@@ -905,6 +999,23 @@ export function EnhancedLearningInterface({
       console.log(
         `${nextItem.voice} finished speaking after ${speechDuration}ms`
       );
+      
+      // Record speech timing if messageId is provided
+      if (nextItem.messageId) {
+        console.log(`📊 Recording speech time for message ${nextItem.messageId}: ${speechDuration}ms`);
+        setMessageTimings(prev => {
+          const current = prev.get(nextItem.messageId!) || { apiTime: 0, speechTime: 0 };
+          const newTimings = new Map(prev.set(nextItem.messageId!, { ...current, speechTime: speechDuration }));
+          console.log(`📊 Speech Time recorded for message ${nextItem.messageId}: ${speechDuration}ms`);
+          return newTimings;
+        });
+        
+        // Force a re-render to update the UI with the new timing
+        setTimeout(() => {
+          console.log(`📊 Forcing UI update for message ${nextItem.messageId} with speech time ${speechDuration}ms`);
+        }, 50);
+      }
+      
       setIsSpeaking((prev) => ({ ...prev, [nextItem.voice]: false }));
       if (currentSpeaker === nextItem.voice) {
         setCurrentSpeaker(null);
@@ -912,7 +1023,7 @@ export function EnhancedLearningInterface({
       speechStartTimeRef.current = null;
       isPlayingSpeechRef.current = false;
       currentUtteranceRef.current = null;
-
+      
       // Process next item in queue
       setTimeout(() => processNextInQueue(), 100);
     };
@@ -926,7 +1037,7 @@ export function EnhancedLearningInterface({
       speechStartTimeRef.current = null;
       isPlayingSpeechRef.current = false;
       currentUtteranceRef.current = null;
-
+      
       // Process next item in queue even on error
       setTimeout(() => processNextInQueue(), 100);
     };
@@ -981,13 +1092,13 @@ export function EnhancedLearningInterface({
   // Smart auto-scroll function - only scrolls if user is at or near the bottom
   const smartAutoScroll = () => {
     if (!scrollAreaRef.current) return;
-
+    
     const scrollContainer = scrollAreaRef.current;
     const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
-
+    
     // Check if user is at the bottom (within 50px threshold)
     const isAtBottom = scrollHeight - scrollTop - clientHeight < 50;
-
+    
     // Only auto-scroll if user is at the bottom or hasn't manually scrolled
     if (isAtBottom || !isUserScrollingRef.current) {
       setTimeout(() => {
@@ -1002,25 +1113,25 @@ export function EnhancedLearningInterface({
   // Handle user scroll detection
   const handleScroll = () => {
     if (!scrollAreaRef.current) return;
-
+    
     const scrollContainer = scrollAreaRef.current;
     const currentScrollTop = scrollContainer.scrollTop;
-
+    
     // Detect if user is manually scrolling (not programmatic)
     if (Math.abs(currentScrollTop - lastScrollTopRef.current) > 5) {
       isUserScrollingRef.current = true;
-
+      
       // Reset user scrolling flag after a delay
       setTimeout(() => {
         isUserScrollingRef.current = false;
       }, 2000);
     }
-
+    
     lastScrollTopRef.current = currentScrollTop;
   };
 
   // Enhanced text streaming function with continuous speech
-  const streamText = (text: string, role: string, onComplete?: () => void) => {
+  const streamText = (text: string, role: string, onComplete?: () => void, messageId?: string) => {
     const words = text.split(" ");
     let currentIndex = 0;
     let currentText = "";
@@ -1031,7 +1142,7 @@ export function EnhancedLearningInterface({
 
     const messageKey = `${role}-${text.substring(0, 50)}`;
     spokenMessagesRef.current.add(messageKey);
-
+    
     const streamNextWord = () => {
       if (currentIndex < words.length) {
         const word = words[currentIndex];
@@ -1040,7 +1151,7 @@ export function EnhancedLearningInterface({
 
         setStreamingMessage({ role, content: currentText, isComplete: false });
         currentIndex++;
-
+        
         // Start speaking after we have enough words (10-15 words) or if we hit a sentence end
         if (
           !hasStartedSpeaking &&
@@ -1051,10 +1162,10 @@ export function EnhancedLearningInterface({
             currentIndex >= words.length)
         ) {
           console.log(`Starting speech for ${role} with: "${speechBuffer}..."`);
-          addToSpeechQueue(text, role as "doctor" | "patient"); // Speak the entire text
+          addToSpeechQueue(text, role as "doctor" | "patient", messageId); // Speak the entire text
           hasStartedSpeaking = true;
         }
-
+        
         // Stream at different speeds based on role
         const streamDelay = role === "doctor" ? 60 : 80; // Faster streaming for real-time feel
         streamingTimeoutRef.current = setTimeout(streamNextWord, streamDelay);
@@ -1064,18 +1175,18 @@ export function EnhancedLearningInterface({
           console.log(
             `Starting speech for ${role} (end of message): "${text}"`
           );
-          addToSpeechQueue(text, role as "doctor" | "patient");
+          addToSpeechQueue(text, role as "doctor" | "patient", messageId);
         }
 
         setStreamingMessage({ role, content: currentText, isComplete: true });
-
+        
         // Smart auto-scroll conversation to bottom
         smartAutoScroll();
-
+        
         if (onComplete) onComplete();
       }
     };
-
+    
     streamNextWord();
   };
 
@@ -1103,6 +1214,7 @@ export function EnhancedLearningInterface({
 
       console.log('📋 [DIFFERENTIAL DIAGNOSIS] Request data:', { context, conversationLength: conversation.length })
 
+      const startTime = Date.now();
       const response = await fetch("/api/learning/differential-diagnosis", {
         method: "POST",
         headers: {
@@ -1110,6 +1222,8 @@ export function EnhancedLearningInterface({
         },
         body: JSON.stringify({ context, conversation }),
       });
+      const responseTime = Date.now() - startTime;
+      console.log(`🔍 Differential Diagnosis API Response Time: ${responseTime}ms`);
 
       if (!response.ok) {
         throw new Error("Failed to generate differential diagnosis");
@@ -1118,7 +1232,12 @@ export function EnhancedLearningInterface({
       const { diagnosis } = await response.json();
       console.log('✅ [DIFFERENTIAL DIAGNOSIS] Generated diagnosis:', diagnosis);
       
-      setDifferentialDiagnosis(diagnosis);
+      // Add API timing to each diagnosis item
+      const diagnosisWithTiming = diagnosis.map((item: any) => ({
+        ...item,
+        apiTime: responseTime
+      }));
+      setDifferentialDiagnosis(diagnosisWithTiming);
       console.log("🔍 Updated differential diagnosis via updateDifferentialDiagnosis:", diagnosis);
     } catch (error) {
       console.error("Error updating differential diagnosis:", error);
@@ -1132,7 +1251,7 @@ export function EnhancedLearningInterface({
     try {
       setConversationStatus("doctor-thinking");
       console.log("Generating next doctor question after patient response");
-
+      
       const context = {
         caseId: session.caseId,
         disease: session.disease,
@@ -1140,15 +1259,28 @@ export function EnhancedLearningInterface({
         patientProfile: session.patientProfile,
         conversationHistory: updatedConversation,
       };
-
+      
       // Generate next doctor question
-      const nextDoctorResponse = await fetch("/api/learning/doctor-question", {
+      const nextDoctorMessage: ChatMessage = {
+        id: `doctor-${Date.now()}`,
+        role: "doctor",
+        content: "",
+        explanation: "",
+        timestamp: new Date().toISOString(),
+      };
+
+      const { response: nextDoctorResponse, apiTime } = await makeAPICall(
+        "/api/learning/doctor-question",
+        {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+          headers: {
+            "Content-Type": "application/json",
+          },
         body: JSON.stringify({ context, conversation: updatedConversation }),
-      });
+        },
+        nextDoctorMessage.id,
+        "Doctor Question"
+      );
 
       if (!nextDoctorResponse.ok) {
         // Add error message to conversation
@@ -1158,7 +1290,7 @@ export function EnhancedLearningInterface({
           content: "⚠️ Doctor could not respond. Please retry.",
           timestamp: new Date().toISOString(),
         };
-
+        
         const errorSession = {
           ...session,
           conversation: [...updatedConversation, errorMessage],
@@ -1171,13 +1303,9 @@ export function EnhancedLearningInterface({
       const { question: nextQuestion, explanation: nextExplanation } =
         await nextDoctorResponse.json();
 
-      const nextDoctorMessage: ChatMessage = {
-        id: `doctor-${Date.now()}`,
-        role: "doctor",
-        content: nextQuestion,
-        explanation: nextExplanation,
-        timestamp: new Date().toISOString(),
-      };
+      // Update the message with the actual content
+      nextDoctorMessage.content = nextQuestion;
+      nextDoctorMessage.explanation = nextExplanation;
 
       setConversationStatus("idle");
 
@@ -1199,11 +1327,11 @@ export function EnhancedLearningInterface({
         // Trigger parallel API calls after doctor question
         console.log("🚀 About to call handleParallelAPICalls for next doctor question...");
         handleParallelAPICalls(nextDoctorMessage, [...updatedConversation, nextDoctorMessage]);
-      });
+      }, nextDoctorMessage.id);
     } catch (error) {
       console.error("Error generating next doctor question:", error);
       setConversationStatus("idle");
-
+      
       // Add error message to conversation
       const errorMessage: ChatMessage = {
         id: `doctor-error-${Date.now()}`,
@@ -1211,13 +1339,13 @@ export function EnhancedLearningInterface({
         content: "⚠️ Doctor could not respond. Please retry.",
         timestamp: new Date().toISOString(),
       };
-
+      
       const errorSession = {
         ...session,
         conversation: [...updatedConversation, errorMessage],
       };
       onSessionUpdate(errorSession);
-    }
+      }
   };
 
   // Check if conversation should be terminated
@@ -1254,7 +1382,7 @@ export function EnhancedLearningInterface({
         );
         setIsDiagnosisReady(true);
         setConversationStatus("diagnosis-ready");
-
+        
         // Update session to mark as complete
         const updatedSession = {
           ...session,
@@ -1262,10 +1390,10 @@ export function EnhancedLearningInterface({
           isComplete: true,
         };
         onSessionUpdate(updatedSession);
-
+        
         return true;
       }
-
+      
       return false;
     } catch (error) {
       console.error("Error checking conversation termination:", error);
@@ -1282,15 +1410,15 @@ export function EnhancedLearningInterface({
 
     setIsGeneratingThought(true);
     setCurrentThought("");
-
+    
     try {
       const response = await fetch("/api/learning/doctor-thought", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          context,
+        body: JSON.stringify({ 
+          context, 
           conversation: conversationHistory,
           currentCase: medicalCase,
           patientInfo: {
@@ -1309,7 +1437,7 @@ export function EnhancedLearningInterface({
       }
 
       const { thought } = await response.json();
-
+      
       // Add thought to history
       const newThought = {
         time: new Date().toLocaleTimeString("en-US", {
@@ -1462,6 +1590,12 @@ export function EnhancedLearningInterface({
             const responseTime = Date.now() - startTime;
             console.log(`🛡️ AI Supervisor API Response Time: ${responseTime}ms`);
             
+            // Record API timing for the message
+            setMessageTimings(prev => {
+              const current = prev.get(message.id) || { apiTime: 0, speechTime: 0 };
+              return new Map(prev.set(message.id, { ...current, apiTime: responseTime }));
+            });
+            
             if (response.ok) {
               const { evaluation } = await response.json();
               if (evaluation.shouldIntervene) {
@@ -1514,6 +1648,12 @@ export function EnhancedLearningInterface({
           console.log(`🧠 Doctor Thought API Response Time: ${responseTime}ms`);
           console.log(`🧠 Doctor Thought API Response Status: ${response.status}`);
           
+          // Record API timing for the message
+          setMessageTimings(prev => {
+            const current = prev.get(message.id) || { apiTime: 0, speechTime: 0 };
+            return new Map(prev.set(message.id, { ...current, apiTime: responseTime }));
+          });
+          
           if (response.ok) {
             const responseData = await response.json();
             console.log(`🧠 Doctor Thought API Response Data:`, responseData);
@@ -1525,6 +1665,7 @@ export function EnhancedLearningInterface({
                 hour12: false,
               }),
               thought: thought,
+              apiTime: responseTime,
             };
             console.log(`🧠 Adding new thought to state:`, newThought);
             setDoctorThoughts((prev) => [...prev, newThought]);
@@ -1539,6 +1680,7 @@ export function EnhancedLearningInterface({
                 hour12: false,
               }),
               thought: "Analyzing patient presentation...",
+              apiTime: responseTime,
             };
             setDoctorThoughts((prev) => [...prev, fallbackThought]);
             setCurrentThought("Analyzing patient presentation...");
@@ -1554,6 +1696,7 @@ export function EnhancedLearningInterface({
               hour12: false,
             }),
             thought: "Analyzing patient presentation...",
+            apiTime: 0,
           };
           console.log(`🧠 Adding fallback thought on error:`, fallbackThought);
           setDoctorThoughts((prev) => [...prev, fallbackThought]);
@@ -1579,10 +1722,21 @@ export function EnhancedLearningInterface({
           const responseTime = Date.now() - startTime;
           console.log(`🔍 Differential Diagnosis API Response Time: ${responseTime}ms`);
           
+          // Record API timing for the message
+          setMessageTimings(prev => {
+            const current = prev.get(message.id) || { apiTime: 0, speechTime: 0 };
+            return new Map(prev.set(message.id, { ...current, apiTime: responseTime }));
+          });
+          
           if (response.ok) {
             const { diagnosis } = await response.json();
             console.log("🔍 Differential Diagnosis API Response Data:", diagnosis);
-            setDifferentialDiagnosis(diagnosis);
+            // Add API timing to each diagnosis item
+            const diagnosisWithTiming = diagnosis.map((item: any) => ({
+              ...item,
+              apiTime: responseTime
+            }));
+            setDifferentialDiagnosis(diagnosisWithTiming);
             console.log("🔍 Differential Diagnosis state updated");
           } else {
             console.warn("Differential Diagnosis API returned non-ok status:", response.status);
@@ -1759,17 +1913,22 @@ export function EnhancedLearningInterface({
 
   // Update messages when conversation changes
   useEffect(() => {
-    const conversationMessages = session.conversation.map((msg, index) => ({
-      speaker: msg.role === "doctor" ? "doctor" : msg.role === "student" ? "doctor" : "patient",
+    const conversationMessages = session.conversation.map((msg, index) => {
+      const timing = getMessageTiming(msg.id);
+      return {
+        speaker: msg.role === "doctor" ? "doctor" : msg.role === "student" ? "doctor" : "patient",
       text: msg.content,
-      time: new Date(msg.timestamp).toLocaleTimeString("en-US", {
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      }),
-    }));
+        time: new Date(msg.timestamp).toLocaleTimeString("en-US", {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }),
+        id: msg.id,
+        timing: timing,
+      };
+    });
     setMessages(conversationMessages);
-
+    
     // Smart auto-scroll when new messages are added
     if (conversationMessages.length > 0) {
       setTimeout(() => smartAutoScroll(), 200);
@@ -1791,7 +1950,7 @@ export function EnhancedLearningInterface({
       const messageKey = `${
         latestMessage.role
       }-${latestMessage.content.substring(0, 50)}`;
-
+      
       // Only speak if this message hasn't been spoken yet and no speech is queued/playing
       if (
         !spokenMessagesRef.current.has(messageKey) &&
@@ -1811,7 +1970,7 @@ export function EnhancedLearningInterface({
       }
     }
   }, [session.conversation.length, isPaused, streamingMessage]);
-
+  
   // Handle pause/resume for conversation flow
   useEffect(() => {
     if (isPaused) {
@@ -1830,9 +1989,9 @@ export function EnhancedLearningInterface({
       session.conversation.length > 0
     ) {
       const lastMessage = session.conversation[session.conversation.length - 1];
-
-      // Auto-continue after doctor questions to generate patient response
-      if (lastMessage.role === "doctor") {
+      
+      // Auto-continue after doctor questions to generate patient response (only in auto mode)
+      if (lastMessage.role === "doctor" && conversationMode === "auto") {
         // Calculate delay based on doctor question length
         const textLength = lastMessage.content.length;
         const estimatedSpeechDuration = Math.max(textLength * 50, 2000); // 50ms per character, minimum 2 seconds
@@ -1841,7 +2000,7 @@ export function EnhancedLearningInterface({
         console.log(
           `Doctor question length: ${textLength} chars, estimated speech duration: ${estimatedSpeechDuration}ms, delay: ${speechDelay}ms`
         );
-
+        
         const autoContinueTimer = setTimeout(() => {
           if (!isPaused && !isProcessing && !session.isComplete) {
             console.log(
@@ -1853,7 +2012,7 @@ export function EnhancedLearningInterface({
 
         return () => clearTimeout(autoContinueTimer);
       }
-
+      
       // Note: Patient responses now handle their own next doctor question generation
       // No auto-continue needed after patient responses
     }
@@ -1944,7 +2103,7 @@ export function EnhancedLearningInterface({
   return (
     <div
       className={`h-screen w-full overflow-hidden flex flex-col transition-colors duration-300 ${
-        isDarkMode
+      isDarkMode 
           ? "bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900"
           : "bg-gradient-to-br from-gray-50 via-white to-gray-100"
       }`}
@@ -1952,7 +2111,7 @@ export function EnhancedLearningInterface({
       {/* Header */}
       <div
         className={`border-b px-8 py-4 flex justify-between items-center transition-colors duration-300 ${
-          isDarkMode
+        isDarkMode 
             ? "bg-slate-800 border-slate-700"
             : "bg-white border-gray-200"
         }`}
@@ -1970,7 +2129,7 @@ export function EnhancedLearningInterface({
           </span>
           <span
             className={`px-3 py-1 rounded-full text-sm ${
-              isDarkMode
+            isDarkMode 
                 ? "bg-slate-700 text-gray-300"
                 : "bg-gray-200 text-gray-700"
             }`}
@@ -1979,28 +2138,28 @@ export function EnhancedLearningInterface({
           </span>
         </div>
         <div className="flex items-center gap-4">
-          {/* Theme Toggle */}
-          <button
-            onClick={() => setIsDarkMode(!isDarkMode)}
-            className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
-              isDarkMode
+            {/* Theme Toggle */}
+            <button
+              onClick={() => setIsDarkMode(!isDarkMode)}
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+                isDarkMode 
                 ? "bg-yellow-600 hover:bg-yellow-700 text-white"
                 : "bg-slate-600 hover:bg-slate-700 text-white"
-            }`}
-          >
-            {isDarkMode ? (
-              <>
-                <Sun size={14} />
-                Light
-              </>
-            ) : (
-              <>
-                <Moon size={14} />
-                Dark
-              </>
-            )}
-          </button>
-
+              }`}
+            >
+              {isDarkMode ? (
+                <>
+                  <Sun size={14} />
+                  Light
+                </>
+              ) : (
+                <>
+                  <Moon size={14} />
+                  Dark
+                </>
+              )}
+            </button>
+          
           {/* Enhanced Controls */}
           <div className="flex items-center gap-3">
             {/* Conversation Status Badge */}
@@ -2033,12 +2192,12 @@ export function EnhancedLearningInterface({
                 )}
               </>
             )}
-
+            
             {/* Conversation Controls */}
             <button
               onClick={() => setIsPaused(!isPaused)}
               className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
-                isPaused
+                isPaused 
                   ? "bg-green-600 hover:bg-green-700 text-white"
                   : "bg-amber-600 hover:bg-amber-700 text-white"
               }`}
@@ -2074,7 +2233,7 @@ export function EnhancedLearningInterface({
                 </>
               )}
             </button>
-
+            
             <button
               onClick={stopSpeaking}
               disabled={!isSpeaking.doctor && !isSpeaking.patient}
@@ -2119,6 +2278,32 @@ export function EnhancedLearningInterface({
               Ask Doctor
             </button>
 
+            {/* Debug Mode Toggle */}
+            <button
+              onClick={handleDebugModeToggle}
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+                debugMode
+                  ? "bg-orange-600 hover:bg-orange-700 text-white"
+                  : "bg-gray-600 hover:bg-gray-700 text-white"
+              }`}
+            >
+              <Settings size={14} />
+              Debug Mode
+            </button>
+
+            {/* Conversation Mode Toggle */}
+            <button
+              onClick={handleConversationModeToggle}
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+                conversationMode === "manual"
+                  ? "bg-purple-600 hover:bg-purple-700 text-white"
+                  : "bg-green-600 hover:bg-green-700 text-white"
+              }`}
+            >
+              {conversationMode === "manual" ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
+              {conversationMode === "manual" ? "Manual" : "Auto"}
+            </button>
+
             {/* AI Supervisor Status */}
             {isEvaluating && (
               <div className="flex items-center gap-2 text-sm text-blue-600">
@@ -2127,7 +2312,7 @@ export function EnhancedLearningInterface({
               </div>
             )}
 
-
+            
             {/* Speaking Indicator */}
             {(isSpeaking.doctor || isSpeaking.patient) && (
               <div
@@ -2165,7 +2350,7 @@ export function EnhancedLearningInterface({
             size="sm"
             onClick={() => window.history.back()}
             className={`${
-              isDarkMode
+              isDarkMode 
                 ? "text-gray-300 border-gray-600 hover:bg-slate-700"
                 : "text-gray-600 border-gray-300 hover:bg-gray-100"
             }`}
@@ -2181,7 +2366,7 @@ export function EnhancedLearningInterface({
         {/* Left Column - Video Call & Conversation */}
         <div
           className={`flex-1 flex flex-col border-r transition-colors duration-300 ${
-            isDarkMode
+          isDarkMode 
               ? "bg-slate-800 border-slate-700"
               : "bg-white border-gray-200"
           }`}
@@ -2189,7 +2374,7 @@ export function EnhancedLearningInterface({
           {/* Video Call Section */}
           <div
             className={`p-6 border-b transition-colors duration-300 ${
-              isDarkMode
+            isDarkMode 
                 ? "bg-slate-900 border-slate-700"
                 : "bg-gray-100 border-gray-200"
             }`}
@@ -2200,8 +2385,8 @@ export function EnhancedLearningInterface({
               <div
                 className={`relative rounded-xl overflow-hidden border-2 flex items-center justify-center transition-all duration-300 ${
                   isDarkMode ? "bg-slate-800" : "bg-gray-200"
-                } ${
-                  isSpeaking.doctor
+              } ${
+                isSpeaking.doctor 
                     ? "border-blue-400 shadow-lg shadow-blue-400/50"
                     : isDarkMode
                     ? "border-slate-600"
@@ -2227,7 +2412,7 @@ export function EnhancedLearningInterface({
                 <div className="relative z-0">
                   <div
                     className={`w-24 h-24 rounded-full border-4 flex items-center justify-center transition-all duration-300 ${
-                      isSpeaking.doctor
+                    isSpeaking.doctor 
                         ? "bg-blue-600 border-blue-300 shadow-lg shadow-blue-400/50"
                         : "bg-slate-700 border-white"
                     }`}
@@ -2238,7 +2423,7 @@ export function EnhancedLearningInterface({
                       }`}
                     >
                       👨‍⚕️
-                    </div>
+                  </div>
                   </div>
                   <div
                     className={`absolute bottom-2 right-2 w-4 h-4 rounded-full border-2 border-white transition-all duration-300 ${
@@ -2254,8 +2439,8 @@ export function EnhancedLearningInterface({
               <div
                 className={`relative rounded-xl overflow-hidden border-2 flex items-center justify-center transition-all duration-300 ${
                   isDarkMode ? "bg-slate-800" : "bg-gray-200"
-                } ${
-                  isSpeaking.patient
+              } ${
+                isSpeaking.patient 
                     ? "border-green-400 shadow-lg shadow-green-400/50"
                     : isDarkMode
                     ? "border-slate-600"
@@ -2281,7 +2466,7 @@ export function EnhancedLearningInterface({
                 <div className="relative z-0">
                   <div
                     className={`w-24 h-24 rounded-full border-4 flex items-center justify-center transition-all duration-300 ${
-                      isSpeaking.patient
+                    isSpeaking.patient 
                         ? "bg-green-600 border-green-300 shadow-lg shadow-green-400/50"
                         : "bg-slate-700 border-white"
                     }`}
@@ -2292,7 +2477,7 @@ export function EnhancedLearningInterface({
                       }`}
                     >
                       🧑
-                    </div>
+                  </div>
                   </div>
                   <div
                     className={`absolute bottom-2 right-2 w-4 h-4 rounded-full border-2 border-white transition-all duration-300 ${
@@ -2360,7 +2545,7 @@ export function EnhancedLearningInterface({
                 <Badge className="bg-green-600 text-white">Complete</Badge>
               )}
             </div>
-            <div
+            <div 
               ref={scrollAreaRef}
               onScroll={handleScroll}
               className="h-[calc(50vh-120px)] overflow-y-auto px-6 py-4 space-y-3 scroll-smooth conversation-scroll"
@@ -2409,7 +2594,7 @@ export function EnhancedLearningInterface({
                                   : ""
                               }`}
                             >
-                              <div className="font-semibold text-xs mb-1 opacity-90 flex items-center gap-2">
+                        <div className="font-semibold text-xs mb-1 opacity-90 flex items-center gap-2">
                                 {msg.speaker === "doctor"
                                   ? "AI Doctor"
                                   : msg.speaker === "student"
@@ -2418,8 +2603,8 @@ export function EnhancedLearningInterface({
                                 {((msg.speaker === "doctor" && isSpeaking.doctor) ||
                                   (msg.speaker === "patient" &&
                                     isSpeaking.patient)) && (
-                                  <div className="flex gap-1">
-                                    <div className="w-1 h-1 bg-white rounded-full animate-pulse"></div>
+                            <div className="flex gap-1">
+                              <div className="w-1 h-1 bg-white rounded-full animate-pulse"></div>
                                     <div
                                       className="w-1 h-1 bg-white rounded-full animate-pulse"
                                       style={{ animationDelay: "0.2s" }}
@@ -2428,16 +2613,28 @@ export function EnhancedLearningInterface({
                                       className="w-1 h-1 bg-white rounded-full animate-pulse"
                                       style={{ animationDelay: "0.4s" }}
                                     ></div>
-                                  </div>
-                                )}
-                              </div>
-                              <p className="text-sm">{msg.text}</p>
                             </div>
+                          )}
+                        </div>
+                          <p className="text-sm">{msg.text}</p>
+                        </div>
                             <span className="text-xs text-gray-500 mt-1 block px-2">
                               {msg.time}
                             </span>
-                          </div>
-                        </div>
+                            
+                            {/* Debug Mode Timing Information */}
+                            {debugMode && msg.timing && (
+                              <div className="mt-2 px-2 space-y-1">
+                                <div className="text-xs font-mono text-gray-400 dark:text-gray-500">
+                                  POST /api/learning/{msg.speaker === "doctor" ? "doctor-question" : "patient-response"} 200 in {msg.timing.apiTime}ms
+                      </div>
+                                <div className="text-xs font-mono text-gray-400 dark:text-gray-500">
+                                  Speech Time: {msg.timing.speechTime}ms
+                    </div>
+                              </div>
+                            )}
+                      </div>
+                    </div>
                         
                         {/* AI Supervisor Intervention */}
                         {intervention && (
@@ -2462,7 +2659,7 @@ export function EnhancedLearningInterface({
                       </div>
                     );
                   })}
-
+                  
                   {/* Streaming message */}
                   {streamingMessage && (
                     <div
@@ -2526,6 +2723,29 @@ export function EnhancedLearningInterface({
                 </>
               )}
             </div>
+            
+            {/* Manual Mode Continue Button */}
+            {conversationMode === "manual" && session.conversation.length > 0 && !session.isComplete && (
+              <div className="px-6 py-4 border-t border-gray-200 dark:border-slate-700">
+                <button
+                  onClick={handleContinueConversation}
+                  disabled={isProcessing}
+                  className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white font-medium py-3 px-6 rounded-lg transition-colors flex items-center justify-center gap-2"
+                >
+                  {isProcessing ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Processing...
+                    </>
+                  ) : (
+                    <>
+                      <PlayCircle className="w-4 h-4" />
+                      Continue Conversation
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -2557,7 +2777,7 @@ export function EnhancedLearningInterface({
                 Doctor's Thought Process
               </h2>
             </div>
-            <div
+            <div 
               ref={thoughtsScrollRef}
               className="flex-1 overflow-y-auto px-4 py-3 space-y-3 scroll-smooth doctor-thoughts-scroll"
             >
@@ -2565,7 +2785,7 @@ export function EnhancedLearningInterface({
                 <div
                   key={idx}
                   className={`border-l-4 border-purple-500 p-4 rounded-r-lg transition-colors duration-300 ${
-                    isDarkMode
+                  isDarkMode 
                       ? "bg-purple-900 bg-opacity-30"
                       : "bg-purple-50 border-purple-300"
                   }`}
@@ -2580,14 +2800,21 @@ export function EnhancedLearningInterface({
                   >
                     {thought.thought}
                   </p>
+                  {debugMode && (
+                    <div className="mt-2 space-y-1">
+                      <div className="text-xs font-mono text-gray-400 dark:text-gray-500">
+                        POST /api/learning/doctor-thought 200 in {(thought as any).apiTime || 0}ms
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
-
+              
               {/* Current real-time thought */}
               {currentThought && (
                 <div
                   className={`border-l-4 border-purple-400 p-4 rounded-r-lg animate-pulse transition-colors duration-300 ${
-                    isDarkMode
+                  isDarkMode 
                       ? "bg-purple-900 bg-opacity-50"
                       : "bg-purple-100 border-purple-300"
                   }`}
@@ -2639,7 +2866,7 @@ export function EnhancedLearningInterface({
           {/* AI Supervisor Panel */}
           <div
             className={`h-[350px] border-r flex flex-col transition-colors duration-300 ${
-              isDarkMode
+            isDarkMode 
                 ? "bg-slate-800 border-slate-700"
                 : "bg-white border-gray-200"
             }`}
@@ -2674,7 +2901,7 @@ export function EnhancedLearningInterface({
                 <span className={`text-sm ${isDarkMode ? "text-gray-300" : "text-gray-700"}`}>
                   Interventions: {supervisorInterventions.length}
                 </span>
-                <button
+              <button
                   onClick={() => setAiSupervisorEnabled(!aiSupervisorEnabled)}
                   className={`px-2 py-1 text-xs rounded ${
                     aiSupervisorEnabled
@@ -2683,8 +2910,8 @@ export function EnhancedLearningInterface({
                   }`}
                 >
                   {aiSupervisorEnabled ? "Disable" : "Enable"}
-                </button>
-              </div>
+              </button>
+            </div>
               
               {studentQuestionMode && (
                 <div className="mb-2 p-2 bg-purple-50 dark:bg-purple-900/20 rounded text-xs">
@@ -2721,7 +2948,7 @@ export function EnhancedLearningInterface({
                     <div
                       key={intervention.id}
                       className={`p-2 rounded text-xs ${
-                        isDarkMode
+                isDarkMode 
                           ? "bg-red-900/20 border border-red-800"
                           : "bg-red-50 border border-red-200"
                       }`}
@@ -2734,18 +2961,18 @@ export function EnhancedLearningInterface({
                       </div>
                       <p className="text-red-600 dark:text-red-400 truncate">
                         {intervention.reason}
-                      </p>
-                    </div>
-                  ))}
+                  </p>
                 </div>
-              )}
+                  ))}
+              </div>
+            )}
               
               {supervisorInterventions.length === 0 && (
                 <p className={`text-sm text-center ${isDarkMode ? "text-gray-400" : "text-gray-500"}`}>
                   No interventions yet
                 </p>
-              )}
-            </div>
+            )}
+          </div>
           </div>
 
         </div>
@@ -2774,7 +3001,7 @@ export function EnhancedLearningInterface({
             {/* Patient Demographics */}
             <div
               className={`border rounded-lg p-4 transition-colors duration-300 ${
-                isDarkMode
+              isDarkMode 
                   ? "bg-slate-700 border-slate-600"
                   : "bg-gray-50 border-gray-200"
               }`}
@@ -2850,7 +3077,7 @@ export function EnhancedLearningInterface({
             {/* Chief Complaint */}
             <div
               className={`border rounded-lg p-4 transition-colors duration-300 ${
-                isDarkMode
+              isDarkMode 
                   ? "bg-slate-700 border-slate-600"
                   : "bg-gray-50 border-gray-200"
               }`}
@@ -2877,7 +3104,7 @@ export function EnhancedLearningInterface({
             {medicalCase.vitalSigns && (
               <div
                 className={`border rounded-lg p-4 transition-colors duration-300 ${
-                  isDarkMode
+                isDarkMode 
                     ? "bg-slate-700 border-slate-600"
                     : "bg-gray-50 border-gray-200"
                 }`}
@@ -2954,17 +3181,22 @@ export function EnhancedLearningInterface({
             {/* Differential Diagnosis */}
             <div
               className={`border rounded-lg p-4 transition-colors duration-300 ${
-                isDarkMode
+              isDarkMode 
                   ? "bg-slate-700 border-slate-600"
                   : "bg-gray-50 border-gray-200"
               }`}
             >
               <h3
-                className={`font-semibold text-sm mb-3 ${
+                className={`font-semibold text-sm mb-3 flex items-center justify-between ${
                   isDarkMode ? "text-white" : "text-gray-900"
                 }`}
               >
-                Differential Diagnosis
+                <span>Differential Diagnosis</span>
+                {debugMode && differentialDiagnosis && differentialDiagnosis.length > 0 && (
+                  <span className="text-xs font-mono text-gray-400 dark:text-gray-500">
+                    {(differentialDiagnosis[0] as any).apiTime || 0}ms
+                  </span>
+                )}
               </h3>
               <div className="space-y-3">
                 {differentialDiagnosis && differentialDiagnosis.length > 0 ? (
@@ -2972,7 +3204,7 @@ export function EnhancedLearningInterface({
                   <div
                     key={idx}
                     className={`border rounded-lg p-3 transition-colors duration-300 ${
-                      isDarkMode
+                    isDarkMode 
                         ? "bg-slate-600 border-slate-500"
                         : "bg-white border-gray-300"
                     }`}
@@ -3021,7 +3253,7 @@ export function EnhancedLearningInterface({
           {/* Stats Footer */}
           <div
             className={`px-6 py-4 border-t transition-colors duration-300 ${
-              isDarkMode
+            isDarkMode 
                 ? "border-slate-700 bg-slate-850"
                 : "border-gray-200 bg-gray-50"
             }`}
@@ -3071,7 +3303,7 @@ export function EnhancedLearningInterface({
                 <div className="mt-2">
                   <div className={`text-xs ${isDarkMode ? "text-gray-400" : "text-gray-500"}`}>
                     Progress: {session.conversation.filter((msg) => msg.role === "doctor").length}/10 questions
-                  </div>
+            </div>
                   <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5 mt-1">
                     <div 
                       className="bg-blue-500 h-1.5 rounded-full transition-all duration-300"
@@ -3091,11 +3323,11 @@ export function EnhancedLearningInterface({
       {showDiagnosisModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           {/* Blurred Background */}
-          <div
+          <div 
             className="absolute inset-0 bg-black/60 backdrop-blur-sm"
             onClick={() => setShowDiagnosisModal(false)}
           />
-
+          
           {/* Modal Card */}
           <div className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-slate-700">
             {/* Header */}
@@ -3203,8 +3435,8 @@ export function EnhancedLearningInterface({
                             key={index}
                             className="px-3 py-1 bg-blue-100 dark:bg-blue-800 text-blue-800 dark:text-blue-200 rounded-full text-sm"
                           >
-                            {symptom}
-                          </span>
+                          {symptom}
+                        </span>
                         )
                       )}
                     </div>
@@ -3394,7 +3626,7 @@ export function EnhancedLearningInterface({
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-blue-100 dark:bg-blue-900 rounded-full flex items-center justify-center">
                   <MessageCircle className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                </div>
+    </div>
                 <div>
                   <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
                     Ask Doctor a Question
