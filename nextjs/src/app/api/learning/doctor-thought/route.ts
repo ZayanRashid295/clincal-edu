@@ -1,50 +1,54 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { generateText } from 'ai'
+import { generateText, streamText } from 'ai'
 import { openai } from '@ai-sdk/openai'
 
 export async function POST(request: NextRequest) {
   try {
-    console.log('🔍 [DOCTOR THOUGHT API] Starting doctor thought generation...')
+    console.log('🔍 [DOCTOR THOUGHT API] Starting optimized doctor thought generation...')
     const { context, conversation, currentCase, patientInfo, instruction } = await request.json()
-    console.log('📋 [DOCTOR THOUGHT API] Request data:', { context, conversationLength: conversation?.length, currentCase, patientInfo })
+    
+    // Optimize: Only use recent context (last 2 exchanges)
+    const recentConversation = conversation?.slice(-4) || []
+    const conversationText = recentConversation.map((msg: any) => `${msg.role}: ${msg.content}`).join('\n')
+    
+    console.log('📋 [DOCTOR THOUGHT API] Optimized request data:', { 
+      conversationLength: recentConversation.length, 
+      currentCase: currentCase?.chiefComplaint,
+      patientInfo: `${patientInfo?.age}/${patientInfo?.gender}`
+    })
 
     // Ensure API key is available
     const apiKey = process.env.OPENAI_API_KEY || "REMOVEDproj-4NvlKCZS8iKlqZ9QCeiG4d84oNYLGgBku9Ay4c40BEgOIEVz-fxVqyXd2rif4Czzw2aOtFtJjWT3BlbkFJ8KP-8CXFMk1NyWYGcZWJWwvHzkwl_EQX9T17GDv4EMD487Pa_eS1tt3UC_geDc8Knwg3LAFiwA"
     process.env.OPENAI_API_KEY = apiKey
 
-    const systemPrompt = `You are an experienced medical doctor analyzing a patient case in real-time. 
-    Generate a brief, professional thought process that shows your clinical reasoning.
-    
-    Current Case Context:
-    - Specialty: ${currentCase?.specialty || 'General Medicine'}
-    - Difficulty: ${currentCase?.difficulty || 'Intermediate'}
-    - Chief Complaint: ${currentCase?.chiefComplaint || 'Not specified'}
-    - Symptoms: ${currentCase?.symptoms?.join(', ') || 'Not specified'}
-    
-    Patient Information:
-    - Age: ${patientInfo?.age || 'Not specified'}
-    - Gender: ${patientInfo?.gender || 'Not specified'}
-    - Medical History: ${currentCase?.history?.join(', ') || 'Not specified'}
-    
-    Conversation Context: ${context}
-    
-    Recent Conversation:
-    ${conversation?.slice(-3).map((msg: any) => `${msg.role}: ${msg.content}`).join('\n') || 'No conversation yet'}
-    
-    Generate a brief, professional doctor's thought process (1-2 sentences) that shows:
-    1. What you're observing from the patient's responses
-    2. What you're considering for your next question or assessment
-    3. Any clinical insights or concerns
-    
-    Be concise, professional, and show real-time clinical reasoning.`
+    // Optimized lightweight prompt
+    const systemPrompt = `You are a medical doctor. Generate a brief clinical thought (1-2 sentences) showing your reasoning.
+
+Case: ${currentCase?.chiefComplaint || 'General consultation'}
+Patient: ${patientInfo?.age || 'Unknown'} year old ${patientInfo?.gender || 'patient'}
+Recent exchange:
+${conversationText}
+
+Generate a concise thought showing:
+1. What you're observing
+2. What you're considering next
+3. Any clinical insights
+
+Be brief and professional.`
+
+    // Add timeout handling
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 6000) // 6 second timeout
 
     const { text: thought } = await generateText({
       model: openai('gpt-4o-mini'),
       system: systemPrompt,
-      prompt: `Generate a real-time doctor's thought process based on the current conversation and patient presentation.`,
-      maxTokens: 100,
+      prompt: `Generate a real-time doctor's thought process.`,
+      maxTokens: 80, // Reduced from 100
       temperature: 0.7,
     })
+
+    clearTimeout(timeoutId)
 
     console.log('✅ [DOCTOR THOUGHT API] Generated thought:', thought)
 

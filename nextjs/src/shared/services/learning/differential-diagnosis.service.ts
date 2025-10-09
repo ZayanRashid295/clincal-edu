@@ -2,7 +2,8 @@ export interface DifferentialDiagnosisItem {
   condition: string;
   probability: number;
   reason: string;
-  category: "primary" | "secondary" | "rare" | "rule-out";
+  category: "primary" | "secondary" | "rare" | "rule-out" | "loading";
+  apiTime?: number;
 }
 
 export class DifferentialDiagnosisService {

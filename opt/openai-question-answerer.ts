@@ -21,7 +21,7 @@ export async function generateAnswer(question: string): Promise<string> {
       messages: [
         {
           role: "system",
-          content: "You are a helpful assistant that provides clear, accurate, and informative answers to questions."
+          content: "You are a helpful assistant that provides clear, accurate, and informative answers to questions. The answer should be in 2 sentences."
         },
         {
           role: "user",
@@ -51,20 +51,20 @@ async function main() {
     "Explain quantum computing in simple terms."
   ];
   const start1 = Date.now();
-  const answer1 =  generateAnswer(questions[0]);
-  const answer2 =  generateAnswer(questions[1]);
-  const answer3 =  generateAnswer(questions[2]);
-  const answer4 =  generateAnswer(questions[3]);
+  //const answer1 =  generateAnswer(questions[0]);
+   const answer2 =  generateAnswer(questions[1]);
+  // const answer3 =  generateAnswer(questions[2]);
+  // const answer4 =  generateAnswer(questions[3]);
   
-  const a1 = await answer1;
-  const a2 = await answer2;
-  const a3 = await answer3;
-  const a4 = await answer4;
+  //const a1 = await answer1;
+   const a2 = await answer2;
+  // const a3 = await answer3;
+  // const a4 = await answer4;
   const time1 = Date.now() - start1;
-  console.log(`✅ Answer 1: ${a1}`);
+  //console.log(`✅ Answer 1: ${a1}`);
   console.log(`✅ Answer 2: ${a2}`);
-  console.log(`✅ Answer 3: ${a3}`);
-  console.log(`✅ Answer 4: ${a4}`);
+  // console.log(`✅ Answer 3: ${a3}`);
+  // console.log(`✅ Answer 4: ${a4}`);
   console.log(`✅ Time: ${time1}ms`);
   // console.log("🤖 OpenAI Question Answerer\n");
   // console.log("=" .repeat(50));

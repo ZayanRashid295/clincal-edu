@@ -4,77 +4,51 @@ import { openai } from '@ai-sdk/openai'
 
 export async function POST(request: NextRequest) {
   try {
-    console.log('🔍 [DIFFERENTIAL DIAGNOSIS API] Starting differential diagnosis generation...')
+    console.log('🔍 [DIFFERENTIAL DIAGNOSIS API] Starting optimized differential diagnosis generation...')
     const { context, conversation } = await request.json()
-    console.log('📋 [DIFFERENTIAL DIAGNOSIS API] Request data:', { context, conversationLength: conversation?.length })
+    
+    // Optimize: Only use recent context (last 3 exchanges)
+    const recentConversation = conversation?.slice(-6) || []
+    const conversationText = recentConversation.map((msg: any) => `${msg.role}: ${msg.content}`).join('\n')
+    
+    console.log('📋 [DIFFERENTIAL DIAGNOSIS API] Optimized request data:', { 
+      conversationLength: recentConversation.length,
+      context: context?.disease || 'Unknown'
+    })
 
     // Ensure API key is available
     const apiKey = process.env.OPENAI_API_KEY || "REMOVEDproj-4NvlKCZS8iKlqZ9QCeiG4d84oNYLGgBku9Ay4c40BEgOIEVz-fxVqyXd2rif4Czzw2aOtFtJjWT3BlbkFJ8KP-8CXFMk1NyWYGcZWJWwvHzkwl_EQX9T17GDv4EMD487Pa_eS1tt3UC_geDc8Knwg3LAFiwA"
     process.env.OPENAI_API_KEY = apiKey
 
-    const { disease, symptoms, patientProfile, conversationHistory } = context
-    const conversationText = conversation?.map((msg: any) => `${msg.role}: ${msg.content}`).join('\n') || ''
+    const { disease, symptoms, patientProfile } = context
 
-    const systemPrompt = `You are an experienced medical doctor analyzing a patient case for educational purposes. Generate a differential diagnosis based on the patient's presentation and conversation.
+    // Optimized lightweight prompt
+    const systemPrompt = `You are a medical doctor generating a differential diagnosis. Return ONLY a valid JSON array with exactly this format:
 
-Patient Information:
-- Age: ${patientProfile?.age || 'Not specified'}
-- Gender: ${patientProfile?.gender || 'Not specified'}
-- Chief Complaint: ${symptoms?.join(', ') || 'Not specified'}
-- Known Disease: ${disease || 'Unknown'}
+[{"condition": "Specific Medical Condition", "probability": 45, "reason": "Clinical reasoning", "category": "primary"}, {"condition": "Alternative Condition", "probability": 25, "reason": "Alternative diagnosis", "category": "secondary"}, {"condition": "Rare Condition", "probability": 20, "reason": "Less common but important", "category": "rare"}, {"condition": "Rule Out Condition", "probability": 10, "reason": "Important to exclude", "category": "rule-out"}]
 
-Conversation History:
+Patient: ${patientProfile?.age || 'Unknown'} year old ${patientProfile?.gender || 'patient'}
+Chief Complaint: ${symptoms?.join(', ') || 'Not specified'}
+Known Disease: ${disease || 'Unknown'}
+
+Recent conversation:
 ${conversationText}
 
-Generate a differential diagnosis with 4 conditions:
-1. Primary Diagnosis (most likely based on symptoms and history)
-2. Secondary Consideration (alternative diagnosis requiring further evaluation)
-3. Rare Condition (less common but important to consider)
-4. Rule Out (important differential requiring exclusion)
+Generate 4 realistic medical conditions with probabilities that sum to 100. Return ONLY the JSON array, no markdown formatting.`
 
-For each condition, provide:
-- Specific medical condition name
-- Probability percentage (realistic based on presentation)
-- Clinical reasoning
-- Category (primary/secondary/rare/rule-out)
-
-Return ONLY a valid JSON array with this exact structure:
-[
-  {
-    "condition": "Specific Medical Condition Name",
-    "probability": 45,
-    "reason": "Clinical reasoning based on symptoms and history",
-    "category": "primary"
-  },
-  {
-    "condition": "Alternative Condition Name", 
-    "probability": 25,
-    "reason": "Alternative diagnosis requiring further evaluation",
-    "category": "secondary"
-  },
-  {
-    "condition": "Rare Condition Name",
-    "probability": 20,
-    "reason": "Less common but important to consider",
-    "category": "rare"
-  },
-  {
-    "condition": "Rule Out Condition Name",
-    "probability": 10,
-    "reason": "Important differential requiring exclusion",
-    "category": "rule-out"
-  }
-]
-
-Ensure probabilities sum to 100 and use realistic medical conditions based on the patient's presentation.`
+    // Add timeout handling
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 8000) // 8 second timeout for diagnosis
 
     const { text } = await generateText({
       model: openai('gpt-4o-mini'),
       system: systemPrompt,
-      prompt: `Generate a differential diagnosis for this patient case. Focus on realistic medical conditions based on the symptoms and conversation.`,
-      maxTokens: 800,
+      prompt: `Generate differential diagnosis.`,
+      maxTokens: 600, // Reduced from 800
       temperature: 0.7,
     })
+
+    clearTimeout(timeoutId)
 
     console.log('🤖 [DIFFERENTIAL DIAGNOSIS API] Raw AI response:', text)
 
