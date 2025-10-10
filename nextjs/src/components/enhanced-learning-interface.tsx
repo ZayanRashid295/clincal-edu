@@ -98,7 +98,49 @@ export function EnhancedLearningInterface({
   // AI Supervisor state
   const [aiSupervisorEnabled, setAiSupervisorEnabled] = useState<boolean>(true);
   const [supervisorInterventions, setSupervisorInterventions] = useState<any[]>([]);
+  
+  // Nurse Report state
+  const [nurseReportData, setNurseReportData] = useState<any>(null);
+  const [isLoadingNurseReport, setIsLoadingNurseReport] = useState(false);
+
+  // Fetch nurse report data
+  const fetchNurseReport = async () => {
+    if (!propMedicalCase || nurseReportData) return;
+    
+    setIsLoadingNurseReport(true);
+    try {
+      const response = await fetch('/api/learning/nurse-report', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          medicalCase: propMedicalCase,
+          mode: 'learning'
+        }),
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        setNurseReportData(data);
+        console.log('✅ Nurse report fetched:', data);
+      } else {
+        console.error('Failed to fetch nurse report:', await response.text());
+      }
+    } catch (error) {
+      console.error('Error fetching nurse report:', error);
+    } finally {
+      setIsLoadingNurseReport(false);
+    }
+  };
   const [isEvaluating, setIsEvaluating] = useState<boolean>(false);
+
+  // Fetch nurse report on component mount
+  useEffect(() => {
+    if (propMedicalCase && !nurseReportData) {
+      fetchNurseReport();
+    }
+  }, [propMedicalCase]);
 
   // Student Question Toggle state
   const [studentQuestionMode, setStudentQuestionMode] = useState<boolean>(false);
@@ -108,6 +150,10 @@ export function EnhancedLearningInterface({
   const [showAskDoctorPopup, setShowAskDoctorPopup] = useState<boolean>(false);
   const [askDoctorQuestion, setAskDoctorQuestion] = useState<string>("");
   const [askDoctorResponse, setAskDoctorResponse] = useState<string>("");
+
+  // Doctor question explanations state
+  const [questionExplanations, setQuestionExplanations] = useState<Map<string, string>>(new Map());
+  const [loadingExplanations, setLoadingExplanations] = useState<Set<string>>(new Set());
 
   // Debug and Conversation Mode state
   const [debugMode, setDebugMode] = useState<boolean>(false);
@@ -213,6 +259,50 @@ export function EnhancedLearningInterface({
     setAskDoctorResponse("");
   };
 
+  // Fetch explanation for a doctor question
+  const fetchQuestionExplanation = async (questionId: string, question: string) => {
+    if (questionExplanations.has(questionId) || loadingExplanations.has(questionId)) {
+      return;
+    }
+
+    setLoadingExplanations(prev => new Set(prev).add(questionId));
+
+    try {
+      const context = {
+        caseId: session.caseId,
+        disease: session.disease,
+        symptoms: medicalCase?.symptoms || [],
+        patientProfile: session.patientProfile,
+        conversationHistory: session.conversation,
+      };
+
+      const response = await fetch("/api/learning/doctor-question-explanation", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          question,
+          context,
+          conversation: session.conversation,
+        }),
+      });
+
+      if (response.ok) {
+        const { explanation } = await response.json();
+        setQuestionExplanations(prev => new Map(prev).set(questionId, explanation));
+      }
+    } catch (error) {
+      console.error("Error fetching question explanation:", error);
+    } finally {
+      setLoadingExplanations(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(questionId);
+        return newSet;
+      });
+    }
+  };
+
   const handleAskDoctorSubmit = async () => {
     if (!askDoctorQuestion.trim() || isProcessing) return;
 
@@ -288,9 +378,9 @@ export function EnhancedLearningInterface({
     
     const lastMessage = session.conversation[session.conversation.length - 1];
     
-    if (lastMessage.role === "doctor") {
-      continueConversation();
-    }
+    // Continue conversation regardless of last message role
+    // The continueConversation function will handle the logic internally
+    continueConversation();
   };
 
   // Timing utility functions
@@ -593,11 +683,11 @@ export function EnhancedLearningInterface({
         throw new Error("Failed to generate doctor question");
       }
 
-      const { question, explanation } = await response.json();
+      const { question } = await response.json();
 
       // Update the message with the actual content
       doctorMessage.content = question;
-      doctorMessage.explanation = explanation;
+      doctorMessage.explanation = "";
 
       // Start streaming the doctor question immediately
       console.log("🎬 Starting initial doctor question streaming...");
@@ -630,6 +720,13 @@ export function EnhancedLearningInterface({
       return;
     }
 
+    // In manual mode, only continue if explicitly called (not auto-triggered)
+    if (conversationMode === "manual") {
+      // This function should only be called from the manual continue button
+      // Auto-triggered calls should be blocked
+      console.log("Manual mode: continuing conversation via manual trigger");
+    }
+
     setIsProcessing(true);
 
     try {
@@ -656,13 +753,13 @@ export function EnhancedLearningInterface({
           throw new Error("Failed to generate doctor question");
         }
 
-        const { question, explanation } = await doctorResponse.json();
+        const { question } = await doctorResponse.json();
 
         const doctorMessage: ChatMessage = {
           id: `doctor-${Date.now()}`,
           role: "doctor",
           content: question,
-          explanation: explanation,
+          explanation: "",
           timestamp: new Date().toISOString(),
         };
 
@@ -838,8 +935,12 @@ export function EnhancedLearningInterface({
                   console.log("Student question mode enabled - pausing conversation flow");
                   setConversationStatus("idle");
                   setIsProcessing(false);
+                } else if (conversationMode === "manual") {
+                  console.log("Manual mode - pausing conversation flow, waiting for manual continue");
+                  setConversationStatus("idle");
+                  setIsProcessing(false);
                 } else {
-                // Continue with next doctor question generation
+                // Continue with next doctor question generation (auto mode only)
                   continueWithNextDoctorQuestion(updatedConversation);
                 }
               }
@@ -852,7 +953,12 @@ export function EnhancedLearningInterface({
         // Old timeout logic removed - now handled in the callback above
       } else {
         // Last message is from patient - generate next doctor question
-        continueWithNextDoctorQuestion(session.conversation);
+        if (conversationMode === "manual") {
+          console.log("Manual mode - continuing with next doctor question via manual trigger");
+          continueWithNextDoctorQuestion(session.conversation);
+        } else {
+          continueWithNextDoctorQuestion(session.conversation);
+        }
       }
     } catch (error) {
       console.error("Error continuing conversation:", error);
@@ -1446,12 +1552,11 @@ export function EnhancedLearningInterface({
         return;
       }
 
-      const { question: nextQuestion, explanation: nextExplanation } =
-        await nextDoctorResponse.json();
+      const { question: nextQuestion } = await nextDoctorResponse.json();
 
       // Update the message with the actual content
       nextDoctorMessage.content = nextQuestion;
-      nextDoctorMessage.explanation = nextExplanation;
+      nextDoctorMessage.explanation = "";
 
       setConversationStatus("idle");
 
@@ -2214,7 +2319,7 @@ export function EnhancedLearningInterface({
     const conversationMessages = session.conversation.map((msg, index) => {
       const timing = getMessageTiming(msg.id);
       return {
-        speaker: msg.role === "doctor" ? "doctor" : msg.role === "student" ? "doctor" : "patient",
+        speaker: msg.role === "doctor" ? "doctor" : msg.role === "student" ? "student" : "patient",
       text: msg.content,
         time: new Date(msg.timestamp).toLocaleTimeString("en-US", {
           hour: "2-digit",
@@ -2415,7 +2520,8 @@ export function EnhancedLearningInterface({
             : "bg-white border-gray-200"
         }`}
       >
-        <div className="flex items-center gap-4">
+        {/* Left Section - Title */}
+        <div className="flex items-center">
           <h1
             className={`text-2xl font-bold ${
               isDarkMode ? "text-white" : "text-gray-900"
@@ -2423,6 +2529,10 @@ export function EnhancedLearningInterface({
           >
             Medical Training Simulator
           </h1>
+        </div>
+        
+        {/* Center Section - Case Information */}
+        <div className="flex items-center gap-4">
           <span className="px-3 py-1 bg-emerald-600 text-white rounded-full font-semibold text-sm">
             {medicalCase.title || `Case #${medicalCase.id}`}
           </span>
@@ -2436,18 +2546,20 @@ export function EnhancedLearningInterface({
             {medicalCase.difficulty || "Intermediate"}
           </span>
         </div>
-        <div className="flex items-center gap-4">
+        
+        {/* Right Section - Controls */}
+        <div className="flex items-center gap-4 ml-8">
           {/* Enhanced Controls */}
           <div className="flex items-center gap-3">
             {/* Diagnosis Ready Badge */}
             {conversationStatus === "diagnosis-ready" && (
-              <button
-                onClick={() => setShowDiagnosisModal(true)}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 rounded-full text-sm font-medium transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <CheckCircle size={14} />
-                Diagnosis Ready!
-              </button>
+                  <button
+                    onClick={() => setShowDiagnosisModal(true)}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all bg-emerald-600 hover:bg-emerald-700 text-white"
+                  >
+                    <CheckCircle size={14} />
+                    Diagnosis Ready!
+                  </button>
             )}
             
             {/* Student Question Toggle */}
@@ -2524,6 +2636,18 @@ export function EnhancedLearningInterface({
             )}
    
           </div>
+          {/* Professional Timer - Top Right */}
+          <div className={`flex items-center gap-2 px-3 py-2 rounded-md border transition-colors duration-300 ${
+            isDarkMode 
+              ? "bg-slate-900 border-slate-600 text-slate-200"
+              : "bg-white border-gray-300 text-gray-800 shadow-sm"
+          }`}>
+            <Clock size={14} className={isDarkMode ? "text-slate-400" : "text-gray-500"} />
+            <span className="font-mono text-sm font-medium tracking-wider">
+              {currentDuration}
+            </span>
+          </div>
+          
           <Button
             variant="outline"
             size="sm"
@@ -2793,6 +2917,24 @@ export function EnhancedLearningInterface({
                       <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-emerald-400 mr-2"></div>
                       <span className="text-emerald-400">Processing...</span>
                     </>
+                  ) : conversationMode === "manual" ? (
+                    <button
+                      onClick={handleContinueConversation}
+                      disabled={isProcessing}
+                      className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white text-sm py-1.5 px-3 rounded-md transition-colors flex items-center gap-1.5"
+                    >
+                      {isProcessing ? (
+                        <>
+                          <div className="w-3 h-3 border border-white border-t-transparent rounded-full animate-spin" />
+                          Processing...
+                    </>
+                  ) : (
+                        <>
+                          <PlayCircle className="w-3 h-3" />
+                          Continue
+                        </>
+                      )}
+                    </button>
                   ) : (
                     <Badge className="bg-emerald-600 text-white">
                       Auto-Continuing
@@ -2895,6 +3037,55 @@ export function EnhancedLearningInterface({
                         </div>
                           <p className="text-sm">{(displayMsg as any).text}</p>
                         </div>
+                            
+                            {/* Doctor Question Explanation Button */}
+                            {(displayMsg as any).speaker === "doctor" && (
+                              <div className="mt-2 px-2">
+                                <button
+                                  onClick={() => fetchQuestionExplanation((displayMsg as any).id, (displayMsg as any).text)}
+                                  disabled={loadingExplanations.has((displayMsg as any).id)}
+                                  className={`
+                                    text-xs font-medium px-3 py-1.5 rounded-full transition-all duration-200 
+                                    flex items-center gap-1.5 shadow-sm border
+                                    ${loadingExplanations.has((displayMsg as any).id) 
+                                      ? 'bg-gray-100 text-gray-500 border-gray-200 cursor-not-allowed' 
+                                      : questionExplanations.has((displayMsg as any).id)
+                                      ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100'
+                                      : 'bg-white text-blue-600 border-blue-200 hover:bg-blue-50 hover:border-blue-300 hover:shadow-md'
+                                    }
+                                  `}
+                                >
+                                  {loadingExplanations.has((displayMsg as any).id) ? (
+                                    <>
+                                      <div className="w-3 h-3 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" />
+                                      <span>Loading explanation...</span>
+                                    </>
+                                  ) : questionExplanations.has((displayMsg as any).id) ? (
+                                    <>
+                                      <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
+                                        <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                                      </svg>
+                                      <span>Explanation loaded</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                      </svg>
+                                      <span>Why did doctor ask this?</span>
+                                    </>
+                                  )}
+                                </button>
+                                
+                                {/* Show explanation if available */}
+                                {questionExplanations.has((displayMsg as any).id) && (
+                                  <div className="mt-2 p-2 bg-blue-50 dark:bg-blue-900/20 rounded text-xs text-blue-700 dark:text-blue-300">
+                                    <strong>Why this question:</strong> {questionExplanations.get((displayMsg as any).id)}
+                      </div>
+                                )}
+                    </div>
+                            )}
+                            
                             <span className="text-xs text-gray-500 mt-1 block px-2">
                               {(displayMsg as any).time}
                             </span>
@@ -3001,28 +3192,6 @@ export function EnhancedLearningInterface({
               )}
             </div>
             
-            {/* Manual Mode Continue Button */}
-            {conversationMode === "manual" && session.conversation.length > 0 && !session.isComplete && (
-              <div className="px-6 py-4 border-t border-gray-200 dark:border-slate-700">
-                <button
-                  onClick={handleContinueConversation}
-                  disabled={isProcessing}
-                  className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white font-medium py-3 px-6 rounded-lg transition-colors flex items-center justify-center gap-2"
-                >
-                  {isProcessing ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Processing...
-                    </>
-                  ) : (
-                    <>
-                      <PlayCircle className="w-4 h-4" />
-                      Continue Conversation
-                    </>
-                  )}
-                </button>
-              </div>
-            )}
           </div>
         </div>
 
@@ -3099,7 +3268,7 @@ export function EnhancedLearningInterface({
           {/* AI Supervisor Panel */}
           <div
             className={`h-[350px] border-r flex flex-col transition-colors duration-300 ${
-            isDarkMode 
+                  isDarkMode 
                 ? "bg-slate-800 border-slate-700"
                 : "bg-white border-gray-200"
             }`}
@@ -3130,7 +3299,7 @@ export function EnhancedLearningInterface({
             <div
               className="flex-1 overflow-y-auto px-4 py-3 space-y-3"
             >
-              <div className="flex justify-between items-center mb-2">
+                  <div className="flex justify-between items-center mb-2">
                 <span className={`text-sm ${isDarkMode ? "text-gray-300" : "text-gray-700"}`}>
                   Interventions: {supervisorInterventions.length}
                 </span>
@@ -3144,7 +3313,7 @@ export function EnhancedLearningInterface({
                 >
                   {aiSupervisorEnabled ? "Disable" : "Enable"}
               </button>
-            </div>
+                        </div>
               
               {studentQuestionMode && (
                 <div className="mb-2 p-2 bg-purple-50 dark:bg-purple-900/20 rounded text-xs">
@@ -3222,7 +3391,7 @@ export function EnhancedLearningInterface({
                           {intervention.role}
                         </span>
                       </div>
-                      <p className="text-red-600 dark:text-red-400 truncate">
+                      <p className="text-red-600 dark:text-red-400 break-words">
                         {intervention.reason}
                   </p>
                 </div>
@@ -3242,10 +3411,10 @@ export function EnhancedLearningInterface({
 
         {/* Right Column - Patient Demographics & Nurse Report */}
         <div
-          className={`w-[35%] flex flex-col transition-colors duration-300 ${
+          className={`w-[40%] flex flex-col transition-colors duration-300 ${
             isDarkMode ? "bg-slate-800" : "bg-white"
           }`}
-          style={{ maxWidth: '400px' }}
+          style={{ maxWidth: '500px' }}
         >
           <div
             className={`px-6 py-4 border-b transition-colors duration-300 ${
@@ -3352,19 +3521,23 @@ export function EnhancedLearningInterface({
               >
                 <AlertCircle size={16} />
                 Chief Complaint
+                {isLoadingNurseReport && (
+                  <Loader2 size={14} className="animate-spin ml-2" />
+                )}
               </h3>
               <p
                 className={`text-sm ${
                   isDarkMode ? "text-gray-300" : "text-gray-700"
                 }`}
               >
-                {medicalCase.symptoms?.[0] ||
-                  "Patient presents with symptoms requiring evaluation"}
+                {nurseReportData?.chiefComplaint || 
+                 medicalCase.symptoms?.[0] ||
+                 "Patient presents with symptoms requiring evaluation"}
               </p>
             </div>
 
-            {/* Vital Signs */}
-            {medicalCase.vitalSigns && (
+            {/* Symptoms */}
+            {medicalCase.symptoms && medicalCase.symptoms.length > 0 && (
               <div
                 className={`border rounded-lg p-4 transition-colors duration-300 ${
                 isDarkMode 
@@ -3377,69 +3550,150 @@ export function EnhancedLearningInterface({
                     isDarkMode ? "text-white" : "text-gray-900"
                   }`}
                 >
-                  <Activity size={16} />
-                  Vital Signs
+                  <AlertTriangle size={16} />
+                  Symptoms
                 </h3>
-                <div className="grid grid-cols-2 gap-2 text-sm">
-                  <div className="flex justify-between">
-                    <span
-                      className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                    >
-                      BP:
-                    </span>
-                    <span
-                      className={`font-medium ${
-                        isDarkMode ? "text-white" : "text-gray-900"
+                <div className="flex flex-wrap gap-2">
+                  {medicalCase.symptoms.map((symptom: string, index: number) => (
+                    <div
+                      key={index}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm border transition-colors duration-300 ${
+                        isDarkMode 
+                          ? "bg-slate-600 border-slate-500 text-gray-200" 
+                          : "bg-gray-100 border-gray-300 text-gray-700"
                       }`}
                     >
-                      {medicalCase.vitalSigns.bloodPressure}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span
-                      className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                    >
-                      HR:
-                    </span>
-                    <span
-                      className={`font-medium ${
-                        isDarkMode ? "text-white" : "text-gray-900"
-                      }`}
-                    >
-                      {medicalCase.vitalSigns.heartRate} bpm
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span
-                      className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                    >
-                      Temp:
-                    </span>
-                    <span
-                      className={`font-medium ${
-                        isDarkMode ? "text-white" : "text-gray-900"
-                      }`}
-                    >
-                      {medicalCase.vitalSigns.temperature}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span
-                      className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                    >
-                      RR:
-                    </span>
-                    <span
-                      className={`font-medium ${
-                        isDarkMode ? "text-white" : "text-gray-900"
-                      }`}
-                    >
-                      {medicalCase.vitalSigns.respiratoryRate} /min
-                    </span>
-                  </div>
+                      <span className="text-blue-500 text-xs">•</span>
+                      <span>{symptom}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
+
+            {/* Vitals from LLM Generated Response */}
+            <div
+                className={`border rounded-lg p-4 transition-colors duration-300 ${
+                isDarkMode 
+                    ? "bg-slate-700 border-slate-600"
+                    : "bg-gray-50 border-gray-200"
+                }`}
+              >
+                <h3
+                  className={`font-semibold text-sm mb-3 flex items-center gap-2 ${
+                    isDarkMode ? "text-white" : "text-gray-900"
+                  }`}
+                >
+                  <Activity size={16} />
+                  Current Vitals
+                  {isLoadingNurseReport && (
+                    <Loader2 size={14} className="animate-spin ml-2" />
+                  )}
+                </h3>
+                <div className="grid grid-cols-2 gap-3 text-sm">
+                  {/* Use nurse report vitals if available, otherwise fall back to medical case vitals */}
+                  {(() => {
+                    const vitals = nurseReportData?.vitalSigns || medicalCase.vitalSigns;
+                    console.log('🔍 Vitals Debug:', {
+                      nurseReportData: nurseReportData?.vitalSigns,
+                      medicalCaseVitals: medicalCase.vitalSigns,
+                      finalVitals: vitals
+                    });
+                    return (
+                      <>
+                        {vitals?.bloodPressure && (
+                          <div className="flex justify-between">
+                            <span
+                              className={isDarkMode ? "text-gray-400" : "text-gray-600"}
+                            >
+                              BP:
+                            </span>
+                            <span
+                              className={`font-medium ${
+                                isDarkMode ? "text-white" : "text-gray-900"
+                              }`}
+                            >
+                              {vitals.bloodPressure}
+                            </span>
+                          </div>
+                        )}
+                        {vitals?.heartRate && (
+                          <div className="flex justify-between">
+                            <span
+                              className={isDarkMode ? "text-gray-400" : "text-gray-600"}
+                            >
+                              HR:
+                            </span>
+                            <span
+                              className={`font-medium ${
+                                isDarkMode ? "text-white" : "text-gray-900"
+                              }`}
+                            >
+                              {vitals.heartRate} bpm
+                            </span>
+                          </div>
+                        )}
+                        {vitals?.temperature && (
+                          <div className="flex justify-between">
+                            <span
+                              className={isDarkMode ? "text-gray-400" : "text-gray-600"}
+                            >
+                              Temp:
+                            </span>
+                            <span
+                              className={`font-medium ${
+                                isDarkMode ? "text-white" : "text-gray-900"
+                              }`}
+                            >
+                              {vitals.temperature}
+                            </span>
+                          </div>
+                        )}
+                        {vitals?.respiratoryRate && (
+                          <div className="flex justify-between">
+                            <span
+                              className={isDarkMode ? "text-gray-400" : "text-gray-600"}
+                            >
+                              RR:
+                            </span>
+                            <span
+                              className={`font-medium ${
+                                isDarkMode ? "text-white" : "text-gray-900"
+                              }`}
+                            >
+                              {vitals.respiratoryRate} /min
+                            </span>
+                          </div>
+                        )}
+                        {vitals?.oxygenSaturation && (
+                          <div className="flex justify-between">
+                            <span
+                              className={isDarkMode ? "text-gray-400" : "text-gray-600"}
+                            >
+                              SpO₂:
+                            </span>
+                            <span
+                              className={`font-medium ${
+                                isDarkMode ? "text-white" : "text-gray-900"
+                              }`}
+                            >
+                              {vitals.oxygenSaturation}%
+                            </span>
+                          </div>
+                        )}
+                        {!vitals && (
+                          <div className="col-span-2 text-center py-4">
+                            <span className={`text-sm ${isDarkMode ? "text-gray-400" : "text-gray-500"}`}>
+                              {isLoadingNurseReport ? "Loading vitals..." : "Vitals not available"}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
+
 
             {/* Differential Diagnosis */}
             <div
@@ -3518,72 +3772,6 @@ export function EnhancedLearningInterface({
             </div>
           </div>
 
-          {/* Stats Footer */}
-          <div
-            className={`px-6 py-4 border-t transition-colors duration-300 ${
-            isDarkMode 
-                ? "border-slate-700 bg-slate-850"
-                : "border-gray-200 bg-gray-50"
-            }`}
-          >
-            <h3
-              className={`font-semibold mb-3 text-sm ${
-                isDarkMode ? "text-white" : "text-gray-900"
-              }`}
-            >
-              Case Progress
-            </h3>
-            <div className="space-y-2.5">
-              <div className="flex justify-between text-sm">
-                <span
-                  className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                >
-                  Duration:
-                </span>
-                <span
-                  className={`font-semibold ${
-                    isDarkMode ? "text-white" : "text-gray-900"
-                  }`}
-                >
-                  {currentDuration}
-                </span>
-              </div>
-              <div className="flex justify-between text-sm">
-                <span
-                  className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                >
-                  Questions Asked:
-                </span>
-                <span
-                  className={`font-semibold ${
-                    session.conversation.filter((msg) => msg.role === "doctor").length >= 10
-                      ? "text-green-500"
-                      : isDarkMode ? "text-white" : "text-gray-900"
-                  }`}
-                >
-                  {
-                    session.conversation.filter((msg) => msg.role === "doctor")
-                      .length
-                  }/10
-                </span>
-              </div>
-              {session.conversation.filter((msg) => msg.role === "doctor").length < 10 && (
-                <div className="mt-2">
-                  <div className={`text-xs ${isDarkMode ? "text-gray-400" : "text-gray-500"}`}>
-                    Progress: {session.conversation.filter((msg) => msg.role === "doctor").length}/10 questions
-            </div>
-                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5 mt-1">
-                    <div 
-                      className="bg-blue-500 h-1.5 rounded-full transition-all duration-300"
-                      style={{ 
-                        width: `${(session.conversation.filter((msg) => msg.role === "doctor").length / 10) * 100}%` 
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
         </div>
       </div>
 

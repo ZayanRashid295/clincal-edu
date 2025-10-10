@@ -59,6 +59,7 @@ Respond in this EXACT JSON format:
   "clinicalNotes": "Detailed nursing assessment notes based on the actual case",
   "initialAssessment": "Specific initial assessment based on the patient's condition",
   "practiceGuidelines": "Mode-specific guidelines for the student",
+  "chiefComplaint": "Primary complaint as reported by the patient",
   "vitalSigns": {
     "bloodPressure": "realistic_BP_for_condition",
     "heartRate": realistic_HR_number,
@@ -127,7 +128,7 @@ Make the report detailed, professional, and consistent with the case data.`,
       console.log("- Vital Signs:", reportData.vitalSigns ? "✅ Present" : "❌ Missing")
       
       // Validate required fields
-      if (!reportData.clinicalNotes || !reportData.initialAssessment || !reportData.vitalSigns) {
+      if (!reportData.clinicalNotes || !reportData.initialAssessment || !reportData.vitalSigns || !reportData.chiefComplaint) {
         console.error("❌ [NURSE REPORT SERVICE] Invalid nurse report data structure")
         throw new Error("Invalid nurse report data structure")
       }
