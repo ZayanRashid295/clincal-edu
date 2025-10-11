@@ -77,6 +77,8 @@ export interface LearningSession {
   score?: number;
   feedback?: string;
   soapNote?: SOAPNote;
+  doctorThoughts?: DoctorThought[];
+  differentialDiagnosis?: DifferentialDiagnosisItem[];
   createdAt: string;
   updatedAt: string;
 }

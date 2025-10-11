@@ -102,6 +102,9 @@ export function EnhancedLearningInterface({
   // Nurse Report state
   const [nurseReportData, setNurseReportData] = useState<any>(null);
   const [isLoadingNurseReport, setIsLoadingNurseReport] = useState(false);
+  
+  // Patient Information Modal state
+  const [showPatientInfoModal, setShowPatientInfoModal] = useState(false);
 
   // Fetch nurse report data
   const fetchNurseReport = async () => {
@@ -167,6 +170,71 @@ export function EnhancedLearningInterface({
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [playbackInterval, setPlaybackInterval] = useState<NodeJS.Timeout | null>(null);
+  
+  // Historical thoughts and diagnosis for replay
+  const [historicalThoughts, setHistoricalThoughts] = useState<Map<string, any[]>>(new Map());
+  const [historicalDiagnosis, setHistoricalDiagnosis] = useState<Map<string, any[]>>(new Map());
+  
+  // Helper function to find the current exchange
+  const findCurrentExchange = (playbackIndex: number) => {
+    // Count complete doctor-patient exchanges up to the current index
+    let exchangeCount = 0;
+    for (let i = 0; i < playbackIndex; i++) {
+      if (i < conversationHistory.length - 1) {
+        const currentMessage = conversationHistory[i];
+        const nextMessage = conversationHistory[i + 1];
+        if (currentMessage.role === "doctor" && nextMessage.role === "patient") {
+          exchangeCount++;
+        }
+      }
+    }
+    return exchangeCount;
+  };
+  
+  // Helper function to find the next complete exchange
+  const findNextExchange = (currentIndex: number) => {
+    // First, check if we're at a doctor question and the next message is a patient response
+    if (currentIndex < conversationHistory.length - 1) {
+      const currentMessage = conversationHistory[currentIndex];
+      const nextMessage = conversationHistory[currentIndex + 1];
+      if (currentMessage.role === "doctor" && nextMessage.role === "patient") {
+        return currentIndex + 1; // Return the patient response
+      }
+    }
+    
+    // If not, look for the next complete exchange
+    for (let i = currentIndex + 1; i < conversationHistory.length - 1; i++) {
+      const currentMessage = conversationHistory[i];
+      const nextMessage = conversationHistory[i + 1];
+      if (currentMessage.role === "doctor" && nextMessage.role === "patient") {
+        return i + 1; // Return index of the patient response
+      }
+    }
+    return conversationHistory.length - 1; // Return last message if no complete exchange found
+  };
+  
+  // Helper function to find the previous complete exchange
+  const findPreviousExchange = (currentIndex: number) => {
+    // First, check if we're at a patient response and the previous message is a doctor question
+    if (currentIndex > 0) {
+      const currentMessage = conversationHistory[currentIndex];
+      const prevMessage = conversationHistory[currentIndex - 1];
+      if (currentMessage.role === "patient" && prevMessage.role === "doctor") {
+        return currentIndex - 1; // Return the doctor question
+      }
+    }
+    
+    // If not, look for the previous complete exchange
+    for (let i = currentIndex - 1; i > 0; i--) {
+      const currentMessage = conversationHistory[i];
+      const prevMessage = conversationHistory[i - 1];
+      if (currentMessage.role === "patient" && prevMessage.role === "doctor") {
+        return i - 1; // Return index of the doctor question
+      }
+    }
+    return 0; // Return first message if no complete exchange found
+  };
+  
 
   // Handle student mode toggle
   const handleStudentModeToggle = () => {
@@ -208,6 +276,7 @@ export function EnhancedLearningInterface({
     setPlaybackInterval(interval);
   };
 
+
   const stopPlayback = () => {
     setIsPlaybackMode(false);
     setIsAutoPlaying(false);
@@ -219,13 +288,17 @@ export function EnhancedLearningInterface({
 
   const goToNext = () => {
     if (currentPlaybackIndex < conversationHistory.length - 1) {
-      setCurrentPlaybackIndex(prev => prev + 1);
+      const nextIndex = findNextExchange(currentPlaybackIndex);
+      console.log(`Next: ${currentPlaybackIndex} -> ${nextIndex}`);
+      setCurrentPlaybackIndex(nextIndex);
     }
   };
 
   const goToPrevious = () => {
     if (currentPlaybackIndex > 0) {
-      setCurrentPlaybackIndex(prev => prev - 1);
+      const prevIndex = findPreviousExchange(currentPlaybackIndex);
+      console.log(`Previous: ${currentPlaybackIndex} -> ${prevIndex}`);
+      setCurrentPlaybackIndex(prevIndex);
     }
   };
 
@@ -1701,6 +1774,17 @@ export function EnhancedLearningInterface({
 
       setDoctorThoughts((prev) => [...prev, newThought]);
       setCurrentThought(thought);
+      
+      // Store thought with the current exchange number
+      const currentExchange = findCurrentExchange(session.conversation.length - 1);
+      const exchangeKey = currentExchange.toString();
+      setHistoricalThoughts(prev => {
+        const newMap = new Map(prev);
+        // Store cumulative thoughts up to this exchange
+        const allThoughtsSoFar = Array.from(prev.values()).flat();
+        newMap.set(exchangeKey, [...allThoughtsSoFar, newThought]);
+        return newMap;
+      });
     } catch (error) {
       console.error("Error generating doctor thought:", error);
       setCurrentThought("Analyzing patient presentation...");
@@ -2081,6 +2165,17 @@ export function EnhancedLearningInterface({
                 
                 if (Array.isArray(diagnosis) && diagnosis.length > 0) {
                   setDifferentialDiagnosis(diagnosis);
+                  
+                  // Store diagnosis with the current exchange number
+                  const currentExchange = findCurrentExchange(session.conversation.length - 1);
+                  const exchangeKey = currentExchange.toString();
+                  setHistoricalDiagnosis(prev => {
+                    const newMap = new Map(prev);
+                    // Store the latest diagnosis for this exchange
+                    newMap.set(exchangeKey, diagnosis);
+                    return newMap;
+                  });
+                  
                   console.log("🔍 Differential Diagnosis Streaming Complete:", diagnosis);
                 } else {
                   throw new Error("Invalid diagnosis format");
@@ -2099,6 +2194,17 @@ export function EnhancedLearningInterface({
                 .then(({ diagnosis }) => {
                   if (diagnosis && Array.isArray(diagnosis)) {
                     setDifferentialDiagnosis(diagnosis);
+                    
+                    // Store diagnosis with the current exchange number
+                    const currentExchange = findCurrentExchange(session.conversation.length - 1);
+                    const exchangeKey = currentExchange.toString();
+                    setHistoricalDiagnosis(prev => {
+                      const newMap = new Map(prev);
+                      // Store the latest diagnosis for this exchange
+                      newMap.set(exchangeKey, diagnosis);
+                      return newMap;
+                    });
+                    
                     console.log("🔍 Fallback diagnosis loaded:", diagnosis);
                   } else {
                     throw new Error("Fallback also failed");
@@ -2133,6 +2239,16 @@ export function EnhancedLearningInterface({
             if (fallbackResponse.ok) {
               const { diagnosis } = await fallbackResponse.json();
               setDifferentialDiagnosis(diagnosis);
+              
+              // Store diagnosis with the current exchange number
+              const currentExchange = findCurrentExchange(session.conversation.length - 1);
+              const exchangeKey = currentExchange.toString();
+              setHistoricalDiagnosis(prev => {
+                const newMap = new Map(prev);
+                newMap.set(exchangeKey, diagnosis);
+                return newMap;
+              });
+              
               console.log("✅ Fallback Differential Diagnosis API succeeded:", diagnosis);
             } else {
               throw new Error("Fallback API failed");
@@ -2573,6 +2689,15 @@ export function EnhancedLearningInterface({
             >
               <GraduationCap size={14} />
               Student Mode
+            </button>
+
+            {/* Patient Information Button */}
+            <button
+              onClick={() => setShowPatientInfoModal(true)}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all bg-purple-600 hover:bg-purple-700 text-white"
+            >
+              <User size={14} />
+              Patient Info
             </button>
 
             {/* Ask Doctor Button */}
@@ -3227,7 +3352,24 @@ export function EnhancedLearningInterface({
               ref={thoughtsScrollRef}
               className="flex-1 overflow-y-auto px-4 py-3 space-y-3 scroll-smooth doctor-thoughts-scroll"
             >
-              {doctorThoughts.map((thought, idx) => (
+              {(isPlaybackMode ? 
+                // During replay, show thoughts for the current exchange
+                (() => {
+                  // Find the current exchange (doctor question + patient response)
+                  const currentExchange = findCurrentExchange(currentPlaybackIndex);
+                  const exchangeKey = currentExchange.toString();
+                  const thoughtsForThisExchange = historicalThoughts.get(exchangeKey) || [];
+                  
+                  // If no historical thoughts for this exchange, show all current thoughts as fallback
+                  if (thoughtsForThisExchange.length === 0) {
+                    return doctorThoughts;
+                  }
+                  
+                  return thoughtsForThisExchange;
+                })() : 
+                // Normal mode - show all thoughts
+                doctorThoughts
+              ).map((thought, idx) => (
                 <div
                   key={idx}
                   className={`border-l-4 border-purple-500 p-4 rounded-r-lg transition-colors duration-300 ${
@@ -3260,7 +3402,6 @@ export function EnhancedLearningInterface({
                   )}
                 </div>
               ))}
-              
 
             </div>
           </div>
@@ -3409,7 +3550,7 @@ export function EnhancedLearningInterface({
 
         </div>
 
-        {/* Right Column - Patient Demographics & Nurse Report */}
+        {/* Right Column - Differential Diagnosis */}
         <div
           className={`w-[40%] flex flex-col transition-colors duration-300 ${
             isDarkMode ? "bg-slate-800" : "bg-white"
@@ -3426,275 +3567,10 @@ export function EnhancedLearningInterface({
                 isDarkMode ? "text-white" : "text-gray-900"
               }`}
             >
-              Patient Information
+              Differential Diagnosis
             </h2>
           </div>
-          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4 scroll-smooth patient-info-scroll">
-            {/* Patient Demographics */}
-            <div
-              className={`border rounded-lg p-4 transition-colors duration-300 ${
-              isDarkMode 
-                  ? "bg-slate-700 border-slate-600"
-                  : "bg-gray-50 border-gray-200"
-              }`}
-            >
-              <h3
-                className={`font-semibold text-sm mb-3 flex items-center gap-2 ${
-                  isDarkMode ? "text-white" : "text-gray-900"
-                }`}
-              >
-                <User size={16} />
-                Demographics
-              </h3>
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span
-                    className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                  >
-                    Name:
-                  </span>
-                  <span
-                    className={`font-medium ${
-                      isDarkMode ? "text-white" : "text-gray-900"
-                    }`}
-                  >
-                    {medicalCase.patientProfile?.name || "Patient"}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span
-                    className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                  >
-                    Age:
-                  </span>
-                  <span
-                    className={`font-medium ${
-                      isDarkMode ? "text-white" : "text-gray-900"
-                    }`}
-                  >
-                    {medicalCase.patientProfile?.age || "Unknown"} years
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span
-                    className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                  >
-                    Gender:
-                  </span>
-                  <span
-                    className={`font-medium ${
-                      isDarkMode ? "text-white" : "text-gray-900"
-                    }`}
-                  >
-                    {medicalCase.patientProfile?.gender || "Unknown"}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span
-                    className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                  >
-                    Occupation:
-                  </span>
-                  <span
-                    className={`font-medium ${
-                      isDarkMode ? "text-white" : "text-gray-900"
-                    }`}
-                  >
-                    {medicalCase.patientProfile?.occupation || "Unknown"}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Chief Complaint */}
-            <div
-              className={`border rounded-lg p-4 transition-colors duration-300 ${
-              isDarkMode 
-                  ? "bg-slate-700 border-slate-600"
-                  : "bg-gray-50 border-gray-200"
-              }`}
-            >
-              <h3
-                className={`font-semibold text-sm mb-3 flex items-center gap-2 ${
-                  isDarkMode ? "text-white" : "text-gray-900"
-                }`}
-              >
-                <AlertCircle size={16} />
-                Chief Complaint
-                {isLoadingNurseReport && (
-                  <Loader2 size={14} className="animate-spin ml-2" />
-                )}
-              </h3>
-              <p
-                className={`text-sm ${
-                  isDarkMode ? "text-gray-300" : "text-gray-700"
-                }`}
-              >
-                {nurseReportData?.chiefComplaint || 
-                 medicalCase.symptoms?.[0] ||
-                 "Patient presents with symptoms requiring evaluation"}
-              </p>
-            </div>
-
-            {/* Symptoms */}
-            {medicalCase.symptoms && medicalCase.symptoms.length > 0 && (
-              <div
-                className={`border rounded-lg p-4 transition-colors duration-300 ${
-                isDarkMode 
-                    ? "bg-slate-700 border-slate-600"
-                    : "bg-gray-50 border-gray-200"
-                }`}
-              >
-                <h3
-                  className={`font-semibold text-sm mb-3 flex items-center gap-2 ${
-                    isDarkMode ? "text-white" : "text-gray-900"
-                  }`}
-                >
-                  <AlertTriangle size={16} />
-                  Symptoms
-                </h3>
-                <div className="flex flex-wrap gap-2">
-                  {medicalCase.symptoms.map((symptom: string, index: number) => (
-                    <div
-                      key={index}
-                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm border transition-colors duration-300 ${
-                        isDarkMode 
-                          ? "bg-slate-600 border-slate-500 text-gray-200" 
-                          : "bg-gray-100 border-gray-300 text-gray-700"
-                      }`}
-                    >
-                      <span className="text-blue-500 text-xs">•</span>
-                      <span>{symptom}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Vitals from LLM Generated Response */}
-            <div
-                className={`border rounded-lg p-4 transition-colors duration-300 ${
-                isDarkMode 
-                    ? "bg-slate-700 border-slate-600"
-                    : "bg-gray-50 border-gray-200"
-                }`}
-              >
-                <h3
-                  className={`font-semibold text-sm mb-3 flex items-center gap-2 ${
-                    isDarkMode ? "text-white" : "text-gray-900"
-                  }`}
-                >
-                  <Activity size={16} />
-                  Current Vitals
-                  {isLoadingNurseReport && (
-                    <Loader2 size={14} className="animate-spin ml-2" />
-                  )}
-                </h3>
-                <div className="grid grid-cols-2 gap-3 text-sm">
-                  {/* Use nurse report vitals if available, otherwise fall back to medical case vitals */}
-                  {(() => {
-                    const vitals = nurseReportData?.vitalSigns || medicalCase.vitalSigns;
-                    console.log('🔍 Vitals Debug:', {
-                      nurseReportData: nurseReportData?.vitalSigns,
-                      medicalCaseVitals: medicalCase.vitalSigns,
-                      finalVitals: vitals
-                    });
-                    return (
-                      <>
-                        {vitals?.bloodPressure && (
-                          <div className="flex justify-between">
-                            <span
-                              className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                            >
-                              BP:
-                            </span>
-                            <span
-                              className={`font-medium ${
-                                isDarkMode ? "text-white" : "text-gray-900"
-                              }`}
-                            >
-                              {vitals.bloodPressure}
-                            </span>
-                          </div>
-                        )}
-                        {vitals?.heartRate && (
-                          <div className="flex justify-between">
-                            <span
-                              className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                            >
-                              HR:
-                            </span>
-                            <span
-                              className={`font-medium ${
-                                isDarkMode ? "text-white" : "text-gray-900"
-                              }`}
-                            >
-                              {vitals.heartRate} bpm
-                            </span>
-                          </div>
-                        )}
-                        {vitals?.temperature && (
-                          <div className="flex justify-between">
-                            <span
-                              className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                            >
-                              Temp:
-                            </span>
-                            <span
-                              className={`font-medium ${
-                                isDarkMode ? "text-white" : "text-gray-900"
-                              }`}
-                            >
-                              {vitals.temperature}
-                            </span>
-                          </div>
-                        )}
-                        {vitals?.respiratoryRate && (
-                          <div className="flex justify-between">
-                            <span
-                              className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                            >
-                              RR:
-                            </span>
-                            <span
-                              className={`font-medium ${
-                                isDarkMode ? "text-white" : "text-gray-900"
-                              }`}
-                            >
-                              {vitals.respiratoryRate} /min
-                            </span>
-                          </div>
-                        )}
-                        {vitals?.oxygenSaturation && (
-                          <div className="flex justify-between">
-                            <span
-                              className={isDarkMode ? "text-gray-400" : "text-gray-600"}
-                            >
-                              SpO₂:
-                            </span>
-                            <span
-                              className={`font-medium ${
-                                isDarkMode ? "text-white" : "text-gray-900"
-                              }`}
-                            >
-                              {vitals.oxygenSaturation}%
-                            </span>
-                          </div>
-                        )}
-                        {!vitals && (
-                          <div className="col-span-2 text-center py-4">
-                            <span className={`text-sm ${isDarkMode ? "text-gray-400" : "text-gray-500"}`}>
-                              {isLoadingNurseReport ? "Loading vitals..." : "Vitals not available"}
-                            </span>
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
-              </div>
-
-
+          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4 scroll-smooth">
             {/* Differential Diagnosis */}
             <div
               className={`border rounded-lg p-4 transition-colors duration-300 ${
@@ -3709,15 +3585,74 @@ export function EnhancedLearningInterface({
                 }`}
               >
                 <span>Differential Diagnosis</span>
-                {debugMode && differentialDiagnosis && differentialDiagnosis.length > 0 && (
+                {debugMode && (() => {
+                  if (isPlaybackMode) {
+                    const currentConversation = conversationHistory.slice(0, currentPlaybackIndex + 1);
+                    const diagnosisUpToNow = session.differentialDiagnosis?.filter(diagnosis => {
+                      const diagnosisTime = new Date(diagnosis.timestamp || diagnosis.createdAt || new Date());
+                      const lastMessageTime = currentConversation.length > 0 ? 
+                        new Date(currentConversation[currentConversation.length - 1].timestamp) : 
+                        new Date();
+                      return diagnosisTime <= lastMessageTime;
+                    }) || [];
+                    return diagnosisUpToNow.length > 0;
+                  } else {
+                    return differentialDiagnosis && differentialDiagnosis.length > 0;
+                  }
+                })() && (
                   <span className="text-xs font-mono text-gray-400 dark:text-gray-500">
-                    {(differentialDiagnosis[0] as any).apiTime || 0}ms
+                    {(() => {
+                      if (isPlaybackMode) {
+                        const currentConversation = conversationHistory.slice(0, currentPlaybackIndex + 1);
+                        const diagnosisUpToNow = session.differentialDiagnosis?.filter(diagnosis => {
+                          const diagnosisTime = new Date(diagnosis.timestamp || diagnosis.createdAt || new Date());
+                          const lastMessageTime = currentConversation.length > 0 ? 
+                            new Date(currentConversation[currentConversation.length - 1].timestamp) : 
+                            new Date();
+                          return diagnosisTime <= lastMessageTime;
+                        }) || [];
+                        return (diagnosisUpToNow[0] as any)?.apiTime || 0;
+                      } else {
+                        return (differentialDiagnosis?.[0] as any)?.apiTime || 0;
+                      }
+                    })()}ms
                   </span>
                 )}
               </h3>
               <div className="space-y-3">
-                {differentialDiagnosis && differentialDiagnosis.length > 0 ? (
-                  differentialDiagnosis.map((diagnosis, idx) => (
+                {(isPlaybackMode ? 
+                  // During replay, show diagnosis for the current exchange
+                  (() => {
+                    const currentExchange = findCurrentExchange(currentPlaybackIndex);
+                    const exchangeKey = currentExchange.toString();
+                    const diagnosisForThisExchange = historicalDiagnosis.get(exchangeKey) || [];
+                    
+                    // If no historical diagnosis for this exchange, show current diagnosis as fallback
+                    if (diagnosisForThisExchange.length === 0) {
+                      return differentialDiagnosis || [];
+                    }
+                    
+                    return diagnosisForThisExchange;
+                  })() :
+                  // Normal mode - show current diagnosis
+                  differentialDiagnosis || []
+                ).length > 0 ? (
+                  (isPlaybackMode ? 
+                    // During replay, show diagnosis for the current exchange
+                    (() => {
+                      const currentExchange = findCurrentExchange(currentPlaybackIndex);
+                      const exchangeKey = currentExchange.toString();
+                      const diagnosisForThisExchange = historicalDiagnosis.get(exchangeKey) || [];
+                      
+                      // If no historical diagnosis for this exchange, show current diagnosis as fallback
+                      if (diagnosisForThisExchange.length === 0) {
+                        return differentialDiagnosis || [];
+                      }
+                      
+                      return diagnosisForThisExchange;
+                    })() :
+                    differentialDiagnosis || []
+                  ).map((diagnosis, idx) => (
                   <div
                     key={idx}
                     className={`border rounded-lg p-3 transition-colors duration-300 ${
@@ -3774,6 +3709,186 @@ export function EnhancedLearningInterface({
 
         </div>
       </div>
+
+      {/* Patient Information Modal */}
+      {showPatientInfoModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          {/* Blurred Background */}
+          <div 
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            onClick={() => setShowPatientInfoModal(false)}
+          />
+          
+          {/* Modal Card */}
+          <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-slate-700">
+            {/* Header */}
+            <div className="sticky top-0 bg-gradient-to-r from-purple-500 to-purple-600 text-white p-6 rounded-t-2xl">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
+                    <User className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-2xl font-bold">Patient Information</h2>
+                    <p className="text-purple-100">
+                      Complete patient details and clinical data
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowPatientInfoModal(false)}
+                  className="w-8 h-8 bg-white/20 hover:bg-white/30 rounded-full flex items-center justify-center transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            
+            {/* Content */}
+            <div className="p-6 space-y-6">
+              {/* Demographics */}
+              <div className="bg-gray-50 dark:bg-slate-800 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <User className="w-5 h-5 text-purple-600" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                    Demographics
+            </h3>
+                </div>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-gray-600 dark:text-gray-400">Name:</span>
+                    <span className="font-medium text-gray-900 dark:text-white">
+                      {medicalCase.patientProfile?.name || "Patient"}
+                </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-600 dark:text-gray-400">Age:</span>
+                    <span className="font-medium text-gray-900 dark:text-white">
+                      {medicalCase.patientProfile?.age || "Unknown"} years
+                </span>
+              </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-600 dark:text-gray-400">Gender:</span>
+                    <span className="font-medium text-gray-900 dark:text-white">
+                      {medicalCase.patientProfile?.gender || "Unknown"}
+                </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-600 dark:text-gray-400">Occupation:</span>
+                    <span className="font-medium text-gray-900 dark:text-white">
+                      {medicalCase.patientProfile?.occupation || "Unknown"}
+                </span>
+              </div>
+            </div>
+              </div>
+
+              {/* Chief Complaint */}
+              <div className="bg-blue-50 dark:bg-blue-900/20 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <AlertCircle className="w-5 h-5 text-blue-600" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                    Chief Complaint
+                  </h3>
+                </div>
+                <p className="text-gray-700 dark:text-gray-300">
+                  {nurseReportData?.chiefComplaint || 
+                   medicalCase.symptoms?.[0] ||
+                   "Patient presents with symptoms requiring evaluation"}
+                </p>
+              </div>
+
+              {/* Symptoms */}
+              {medicalCase.symptoms && medicalCase.symptoms.length > 0 && (
+                <div className="bg-orange-50 dark:bg-orange-900/20 rounded-xl p-5">
+                  <div className="flex items-center gap-2 mb-4">
+                    <AlertTriangle className="w-5 h-5 text-orange-600" />
+                    <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                      Symptoms
+                    </h3>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {medicalCase.symptoms.map((symptom: string, index: number) => (
+                      <div
+                        key={index}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm border bg-white dark:bg-slate-700 border-gray-300 dark:border-slate-600 text-gray-700 dark:text-gray-300"
+                      >
+                        <span className="text-orange-500 text-xs">•</span>
+                        <span>{symptom}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Current Vitals */}
+              <div className="bg-green-50 dark:bg-green-900/20 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <Activity className="w-5 h-5 text-green-600" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                    Current Vitals
+                  </h3>
+            </div>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  {(() => {
+                    const vitals = nurseReportData?.vitalSigns || medicalCase.vitalSigns;
+                    return (
+                      <>
+                        {vitals?.bloodPressure && (
+                          <div className="flex justify-between">
+                            <span className="text-gray-600 dark:text-gray-400">BP:</span>
+                            <span className="font-medium text-gray-900 dark:text-white">
+                              {vitals.bloodPressure}
+                            </span>
+          </div>
+                        )}
+                        {vitals?.heartRate && (
+                          <div className="flex justify-between">
+                            <span className="text-gray-600 dark:text-gray-400">HR:</span>
+                            <span className="font-medium text-gray-900 dark:text-white">
+                              {vitals.heartRate} bpm
+                            </span>
+        </div>
+                        )}
+                        {vitals?.temperature && (
+                          <div className="flex justify-between">
+                            <span className="text-gray-600 dark:text-gray-400">Temp:</span>
+                            <span className="font-medium text-gray-900 dark:text-white">
+                              {vitals.temperature}
+                            </span>
+      </div>
+                        )}
+                        {vitals?.respiratoryRate && (
+                          <div className="flex justify-between">
+                            <span className="text-gray-600 dark:text-gray-400">RR:</span>
+                            <span className="font-medium text-gray-900 dark:text-white">
+                              {vitals.respiratoryRate} /min
+                            </span>
+                          </div>
+                        )}
+                        {vitals?.oxygenSaturation && (
+                          <div className="flex justify-between">
+                            <span className="text-gray-600 dark:text-gray-400">SpO₂:</span>
+                            <span className="font-medium text-gray-900 dark:text-white">
+                              {vitals.oxygenSaturation}%
+                            </span>
+                          </div>
+                        )}
+                        {!vitals && (
+                          <div className="col-span-2 text-center py-4">
+                            <span className="text-sm text-gray-500 dark:text-gray-400">
+                              {isLoadingNurseReport ? "Loading vitals..." : "Vitals not available"}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Diagnosis Ready Modal */}
       {showDiagnosisModal && (
