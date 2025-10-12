@@ -44,3 +44,4 @@ ${conversationContext}`,
     return NextResponse.json({ error: "Failed to generate doctor explanation" }, { status: 500 })
   }
 }
+

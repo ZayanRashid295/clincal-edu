@@ -45,14 +45,34 @@ export function LearningProvider({ children }: LearningProviderProps) {
     setError(null);
 
     try {
+      // Check if user is authenticated first
+      if (!isAuthenticated || !user) {
+        console.log("🔒 User not authenticated, using sample cases in learning context");
+        // Import sample cases dynamically to avoid SSR issues
+        const { sampleCases } = await import("@/shared/data/sample-cases");
+        setCases(sampleCases);
+        isLoadedRef.current = true;
+        return;
+      }
+
+      console.log("🔐 User is authenticated, loading cases from API in learning context...");
       const loadedCases = await learningService.getAllCases();
       setCases(loadedCases);
       isLoadedRef.current = true;
     } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : "Failed to load cases";
-      setError(errorMessage);
-      console.error("LearningContext: Failed to load cases:", err);
+      console.warn("⚠️ Failed to load cases from API in learning context, falling back to sample cases:", err);
+      // Fallback to sample cases if API fails
+      try {
+        const { sampleCases } = await import("@/shared/data/sample-cases");
+        setCases(sampleCases);
+        setError("Using sample cases (API unavailable)");
+        isLoadedRef.current = true;
+      } catch (fallbackErr) {
+        const errorMessage =
+          err instanceof Error ? err.message : "Failed to load cases";
+        setError(errorMessage);
+        console.error("LearningContext: Failed to load cases:", err);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -63,17 +83,11 @@ export function LearningProvider({ children }: LearningProviderProps) {
     await loadCases();
   };
 
-  // Load cases when user becomes authenticated
+  // Load cases when user becomes authenticated or for unauthenticated users (sample cases)
   useEffect(() => {
-    if (isAuthenticated && user && !isLoadedRef.current) {
-      console.log("🔐 User is authenticated, loading learning cases...");
+    if (!isLoadedRef.current) {
+      console.log("🔄 Loading learning cases...");
       loadCases();
-    } else if (!isAuthenticated) {
-      console.log("🔒 User not authenticated, skipping learning cases load");
-      // Reset state when user logs out
-      setCases([]);
-      setError(null);
-      isLoadedRef.current = false;
     }
   }, [isAuthenticated, user]);
 

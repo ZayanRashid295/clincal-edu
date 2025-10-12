@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useTheme } from "@/shared/contexts/theme-context";
 import type {
   LearningSession,
   ChatMessage,
@@ -81,6 +82,8 @@ export function EnhancedLearningInterface({
   onSessionUpdate,
   medicalCase: propMedicalCase,
 }: LearningInterfaceProps) {
+  const { config } = useTheme();
+  const isDarkMode = config.theme === "dark";
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -105,6 +108,10 @@ export function EnhancedLearningInterface({
   
   // Patient Information Modal state
   const [showPatientInfoModal, setShowPatientInfoModal] = useState(false);
+  
+  // Focus management for accessibility
+  const mainContentRef = useRef<HTMLDivElement>(null);
+  const [announcement, setAnnouncement] = useState<string>("");
 
   // Fetch nurse report data
   const fetchNurseReport = async () => {
@@ -289,16 +296,16 @@ export function EnhancedLearningInterface({
   const goToNext = () => {
     if (currentPlaybackIndex < conversationHistory.length - 1) {
       const nextIndex = findNextExchange(currentPlaybackIndex);
-      console.log(`Next: ${currentPlaybackIndex} -> ${nextIndex}`);
       setCurrentPlaybackIndex(nextIndex);
+      setAnnouncement(`Moved to conversation ${nextIndex + 1} of ${conversationHistory.length}`);
     }
   };
 
   const goToPrevious = () => {
     if (currentPlaybackIndex > 0) {
       const prevIndex = findPreviousExchange(currentPlaybackIndex);
-      console.log(`Previous: ${currentPlaybackIndex} -> ${prevIndex}`);
       setCurrentPlaybackIndex(prevIndex);
+      setAnnouncement(`Moved to conversation ${prevIndex + 1} of ${conversationHistory.length}`);
     }
   };
 
@@ -569,10 +576,42 @@ export function EnhancedLearningInterface({
     isComplete: boolean;
   } | null>(null);
   const streamingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const [isDarkMode, setIsDarkMode] = useState(true);
   
   // Enhanced speech and conversation states
   const [isAudioPaused, setIsAudioPaused] = useState(false);
+
+  // Keyboard navigation for accessibility
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isPlaybackMode) {
+        switch (event.key) {
+          case 'ArrowLeft':
+            event.preventDefault();
+            if (currentPlaybackIndex > 0) {
+              goToPrevious();
+            }
+            break;
+          case 'ArrowRight':
+            event.preventDefault();
+            if (currentPlaybackIndex < conversationHistory.length - 1) {
+              goToNext();
+            }
+            break;
+          case ' ':
+            event.preventDefault();
+            toggleAutoPlay();
+            break;
+          case 'Escape':
+            event.preventDefault();
+            stopPlayback();
+            break;
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isPlaybackMode, currentPlaybackIndex, conversationHistory.length]);
   const [conversationStatus, setConversationStatus] = useState<
     | "idle"
     | "doctor-thinking"
@@ -1775,14 +1814,13 @@ export function EnhancedLearningInterface({
       setDoctorThoughts((prev) => [...prev, newThought]);
       setCurrentThought(thought);
       
-      // Store thought with the current exchange number
-      const currentExchange = findCurrentExchange(session.conversation.length - 1);
-      const exchangeKey = currentExchange.toString();
+      // Store thought with the current conversation length as key
+      const conversationKey = session.conversation.length.toString();
       setHistoricalThoughts(prev => {
         const newMap = new Map(prev);
-        // Store cumulative thoughts up to this exchange
-        const allThoughtsSoFar = Array.from(prev.values()).flat();
-        newMap.set(exchangeKey, [...allThoughtsSoFar, newThought]);
+        // Store only the thoughts for this specific conversation point
+        const existingThoughts = newMap.get(conversationKey) || [];
+        newMap.set(conversationKey, [...existingThoughts, newThought]);
         return newMap;
       });
     } catch (error) {
@@ -2166,13 +2204,12 @@ export function EnhancedLearningInterface({
                 if (Array.isArray(diagnosis) && diagnosis.length > 0) {
                   setDifferentialDiagnosis(diagnosis);
                   
-                  // Store diagnosis with the current exchange number
-                  const currentExchange = findCurrentExchange(session.conversation.length - 1);
-                  const exchangeKey = currentExchange.toString();
+                  // Store diagnosis with the current conversation length as key
+                  const conversationKey = session.conversation.length.toString();
                   setHistoricalDiagnosis(prev => {
                     const newMap = new Map(prev);
-                    // Store the latest diagnosis for this exchange
-                    newMap.set(exchangeKey, diagnosis);
+                    // Store the latest diagnosis for this conversation point
+                    newMap.set(conversationKey, diagnosis);
                     return newMap;
                   });
                   
@@ -2195,13 +2232,12 @@ export function EnhancedLearningInterface({
                   if (diagnosis && Array.isArray(diagnosis)) {
                     setDifferentialDiagnosis(diagnosis);
                     
-                    // Store diagnosis with the current exchange number
-                    const currentExchange = findCurrentExchange(session.conversation.length - 1);
-                    const exchangeKey = currentExchange.toString();
+                    // Store diagnosis with the current conversation length as key
+                    const conversationKey = session.conversation.length.toString();
                     setHistoricalDiagnosis(prev => {
                       const newMap = new Map(prev);
-                      // Store the latest diagnosis for this exchange
-                      newMap.set(exchangeKey, diagnosis);
+                      // Store the latest diagnosis for this conversation point
+                      newMap.set(conversationKey, diagnosis);
                       return newMap;
                     });
                     
@@ -2240,12 +2276,11 @@ export function EnhancedLearningInterface({
               const { diagnosis } = await fallbackResponse.json();
               setDifferentialDiagnosis(diagnosis);
               
-              // Store diagnosis with the current exchange number
-              const currentExchange = findCurrentExchange(session.conversation.length - 1);
-              const exchangeKey = currentExchange.toString();
+              // Store diagnosis with the current conversation length as key
+              const conversationKey = session.conversation.length.toString();
               setHistoricalDiagnosis(prev => {
                 const newMap = new Map(prev);
-                newMap.set(exchangeKey, diagnosis);
+                newMap.set(conversationKey, diagnosis);
                 return newMap;
               });
               
@@ -2622,11 +2657,14 @@ export function EnhancedLearningInterface({
 
   return (
     <div
+      ref={mainContentRef}
       className={`h-screen w-full overflow-hidden flex flex-col transition-colors duration-300 ${
       isDarkMode 
           ? "bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900"
           : "bg-gradient-to-br from-gray-50 via-white to-gray-100"
       }`}
+      role="main"
+      aria-label="Enhanced Learning Interface"
     >
       {/* Header */}
       <div
@@ -2974,6 +3012,7 @@ export function EnhancedLearningInterface({
                   <Button
                     onClick={goToPrevious}
                     disabled={currentPlaybackIndex === 0}
+                    aria-label="Go to previous conversation"
                     className="bg-gray-600 hover:bg-gray-700 text-white text-sm py-1.5 px-2 h-auto"
                   >
                     <ChevronRight size={14} className="mr-1 rotate-180" />
@@ -3002,6 +3041,7 @@ export function EnhancedLearningInterface({
                   <Button
                     onClick={goToNext}
                     disabled={currentPlaybackIndex === conversationHistory.length - 1}
+                    aria-label="Go to next conversation"
                     className="bg-gray-600 hover:bg-gray-700 text-white text-sm py-1.5 px-2 h-auto"
                   >
                     Next
@@ -3322,7 +3362,7 @@ export function EnhancedLearningInterface({
 
         {/* Middle Column - Doctor's Thoughts & Student Input */}
         <div
-          className={`w-[30%] flex flex-col transition-colors duration-300 ${
+          className={`w-[30%] lg:w-[30%] md:w-[35%] sm:w-[40%] flex flex-col transition-colors duration-300 ${
             isDarkMode ? "bg-slate-850" : "bg-gray-50"
           }`}
         >
@@ -3353,19 +3393,21 @@ export function EnhancedLearningInterface({
               className="flex-1 overflow-y-auto px-4 py-3 space-y-3 scroll-smooth doctor-thoughts-scroll"
             >
               {(isPlaybackMode ? 
-                // During replay, show thoughts for the current exchange
+                // During replay, show thoughts that were generated up to the current conversation point
                 (() => {
-                  // Find the current exchange (doctor question + patient response)
-                  const currentExchange = findCurrentExchange(currentPlaybackIndex);
-                  const exchangeKey = currentExchange.toString();
-                  const thoughtsForThisExchange = historicalThoughts.get(exchangeKey) || [];
+                  // Get all thoughts that were generated up to the current conversation point
+                  const allThoughts = [];
+                  for (let i = 1; i <= currentPlaybackIndex + 1; i++) {
+                    const thoughtsForPoint = historicalThoughts.get(i.toString()) || [];
+                    allThoughts.push(...thoughtsForPoint);
+                  }
                   
-                  // If no historical thoughts for this exchange, show all current thoughts as fallback
-                  if (thoughtsForThisExchange.length === 0) {
+                  // If no historical thoughts, show all current thoughts as fallback
+                  if (allThoughts.length === 0) {
                     return doctorThoughts;
                   }
                   
-                  return thoughtsForThisExchange;
+                  return allThoughts;
                 })() : 
                 // Normal mode - show all thoughts
                 doctorThoughts
@@ -3552,7 +3594,7 @@ export function EnhancedLearningInterface({
 
         {/* Right Column - Differential Diagnosis */}
         <div
-          className={`w-[40%] flex flex-col transition-colors duration-300 ${
+          className={`w-[40%] lg:w-[40%] md:w-[35%] sm:w-[60%] flex flex-col transition-colors duration-300 ${
             isDarkMode ? "bg-slate-800" : "bg-white"
           }`}
           style={{ maxWidth: '500px' }}
@@ -3621,35 +3663,45 @@ export function EnhancedLearningInterface({
               </h3>
               <div className="space-y-3">
                 {(isPlaybackMode ? 
-                  // During replay, show diagnosis for the current exchange
+                  // During replay, show diagnosis that was generated up to the current conversation point
                   (() => {
-                    const currentExchange = findCurrentExchange(currentPlaybackIndex);
-                    const exchangeKey = currentExchange.toString();
-                    const diagnosisForThisExchange = historicalDiagnosis.get(exchangeKey) || [];
+                    // Get the latest diagnosis that was generated up to the current conversation point
+                    let latestDiagnosis = [];
+                    for (let i = 1; i <= currentPlaybackIndex + 1; i++) {
+                      const diagnosisForPoint = historicalDiagnosis.get(i.toString()) || [];
+                      if (diagnosisForPoint.length > 0) {
+                        latestDiagnosis = diagnosisForPoint;
+                      }
+                    }
                     
-                    // If no historical diagnosis for this exchange, show current diagnosis as fallback
-                    if (diagnosisForThisExchange.length === 0) {
+                    // If no historical diagnosis, show current diagnosis as fallback
+                    if (latestDiagnosis.length === 0) {
                       return differentialDiagnosis || [];
                     }
                     
-                    return diagnosisForThisExchange;
+                    return latestDiagnosis;
                   })() :
                   // Normal mode - show current diagnosis
                   differentialDiagnosis || []
                 ).length > 0 ? (
                   (isPlaybackMode ? 
-                    // During replay, show diagnosis for the current exchange
+                    // During replay, show diagnosis that was generated up to the current conversation point
                     (() => {
-                      const currentExchange = findCurrentExchange(currentPlaybackIndex);
-                      const exchangeKey = currentExchange.toString();
-                      const diagnosisForThisExchange = historicalDiagnosis.get(exchangeKey) || [];
+                      // Get the latest diagnosis that was generated up to the current conversation point
+                      let latestDiagnosis = [];
+                      for (let i = 1; i <= currentPlaybackIndex + 1; i++) {
+                        const diagnosisForPoint = historicalDiagnosis.get(i.toString()) || [];
+                        if (diagnosisForPoint.length > 0) {
+                          latestDiagnosis = diagnosisForPoint;
+                        }
+                      }
                       
-                      // If no historical diagnosis for this exchange, show current diagnosis as fallback
-                      if (diagnosisForThisExchange.length === 0) {
+                      // If no historical diagnosis, show current diagnosis as fallback
+                      if (latestDiagnosis.length === 0) {
                         return differentialDiagnosis || [];
                       }
                       
-                      return diagnosisForThisExchange;
+                      return latestDiagnosis;
                     })() :
                     differentialDiagnosis || []
                   ).map((diagnosis, idx) => (
@@ -3708,6 +3760,15 @@ export function EnhancedLearningInterface({
           </div>
 
         </div>
+      </div>
+
+      {/* Screen Reader Announcements */}
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+      >
+        {announcement}
       </div>
 
       {/* Patient Information Modal */}

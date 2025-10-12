@@ -35,6 +35,12 @@ const HorizontalMenu: React.FC<HorizontalMenuProps> = ({
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [dropdownPosition, setDropdownPosition] = useState({ top: 0, left: 0 });
   const [isMobile, setIsMobile] = useState(false);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const [showScrollButtons, setShowScrollButtons] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState({ x: 0, scrollLeft: 0 });
+  const [scrollProgress, setScrollProgress] = useState(0);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const dropdownRefs = useRef<{ [key: string]: HTMLDivElement | null }>({});
@@ -52,10 +58,101 @@ const HorizontalMenu: React.FC<HorizontalMenuProps> = ({
       setIsMobile(window.innerWidth < 768);
     };
 
+    const handleResize = () => {
+      checkMobile();
+      // Also check scroll position on resize
+      setTimeout(checkScrollPosition, 100);
+    };
+
     checkMobile();
-    window.addEventListener("resize", checkMobile);
-    return () => window.removeEventListener("resize", checkMobile);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
   }, []);
+
+  // Check scroll position
+  const checkScrollPosition = () => {
+    if (menuContainerRef.current) {
+      const container = menuContainerRef.current;
+      const { scrollLeft, scrollWidth, clientWidth } = container;
+      
+      // Get the actual content width by checking the inner div
+      const innerDiv = container.querySelector('div[dir]') as HTMLElement;
+      const actualContentWidth = innerDiv ? innerDiv.scrollWidth : scrollWidth;
+      
+      // Force show scroll buttons if we have many menu items (more than 5)
+      const hasManyItems = menuItems.length > 5;
+      const hasOverflow = actualContentWidth > clientWidth + 5 || hasManyItems;
+      const canScrollLeft = scrollLeft > 0;
+      const canScrollRight = scrollLeft < actualContentWidth - clientWidth - 5;
+      
+      setCanScrollLeft(canScrollLeft);
+      setCanScrollRight(canScrollRight);
+      setShowScrollButtons(hasOverflow);
+      
+      // Update scroll progress
+      if (actualContentWidth > clientWidth) {
+        const progress = scrollLeft / (actualContentWidth - clientWidth);
+        setScrollProgress(Math.min(1, Math.max(0, progress)));
+      } else {
+        setScrollProgress(0);
+      }
+      
+      // Debug logging
+      console.log("🔍 Scroll Debug:", {
+        scrollLeft,
+        scrollWidth,
+        actualContentWidth,
+        clientWidth,
+        menuItemsCount: menuItems.length,
+        hasManyItems,
+        hasOverflow,
+        canScrollLeft,
+        canScrollRight,
+        showScrollButtons: hasOverflow
+      });
+    }
+  };
+
+  // Check scroll position on mount and when menu items change
+  useEffect(() => {
+    // Use multiple timeouts to ensure DOM is fully rendered
+    const timeoutId1 = setTimeout(() => {
+      checkScrollPosition();
+    }, 100);
+    
+    const timeoutId2 = setTimeout(() => {
+      checkScrollPosition();
+    }, 300);
+    
+    const timeoutId3 = setTimeout(() => {
+      checkScrollPosition();
+    }, 500);
+    
+    const container = menuContainerRef.current;
+    if (container) {
+      container.addEventListener('scroll', checkScrollPosition);
+      
+      // Also check when the container size changes
+      const resizeObserver = new ResizeObserver(() => {
+        setTimeout(checkScrollPosition, 50);
+      });
+      resizeObserver.observe(container);
+      
+      return () => {
+        clearTimeout(timeoutId1);
+        clearTimeout(timeoutId2);
+        clearTimeout(timeoutId3);
+        container.removeEventListener('scroll', checkScrollPosition);
+        resizeObserver.disconnect();
+      };
+    }
+    
+    return () => {
+      clearTimeout(timeoutId1);
+      clearTimeout(timeoutId2);
+      clearTimeout(timeoutId3);
+    };
+  }, [menuItems]);
 
   // Handle dropdown positioning - calculate fixed position
   const updateDropdownPosition = (itemId: string) => {
@@ -116,6 +213,50 @@ const HorizontalMenu: React.FC<HorizontalMenuProps> = ({
     }
   };
 
+  // Handle scroll left
+  const handleScrollLeft = () => {
+    if (menuContainerRef.current) {
+      menuContainerRef.current.scrollBy({ left: -200, behavior: 'smooth' });
+    }
+  };
+
+  // Handle scroll right
+  const handleScrollRight = () => {
+    if (menuContainerRef.current) {
+      menuContainerRef.current.scrollBy({ left: 200, behavior: 'smooth' });
+    }
+  };
+
+  // Handle drag start
+  const handleDragStart = (e: React.MouseEvent) => {
+    if (menuContainerRef.current) {
+      setIsDragging(true);
+      setDragStart({
+        x: e.pageX,
+        scrollLeft: menuContainerRef.current.scrollLeft
+      });
+      menuContainerRef.current.style.cursor = 'grabbing';
+    }
+  };
+
+  // Handle drag move
+  const handleDragMove = (e: React.MouseEvent) => {
+    if (!isDragging || !menuContainerRef.current) return;
+    
+    e.preventDefault();
+    const x = e.pageX;
+    const walk = (x - dragStart.x) * 2; // Scroll speed multiplier
+    menuContainerRef.current.scrollLeft = dragStart.scrollLeft - walk;
+  };
+
+  // Handle drag end
+  const handleDragEnd = () => {
+    if (menuContainerRef.current) {
+      setIsDragging(false);
+      menuContainerRef.current.style.cursor = 'grab';
+    }
+  };
+
   // Get icon class using the icon mapping service
   const getIconClass = (icon?: string): string => {
     if (!icon) return "fas fa-circle";
@@ -133,6 +274,24 @@ const HorizontalMenu: React.FC<HorizontalMenuProps> = ({
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [activeDropdown]);
+
+  // Handle keyboard navigation for scroll buttons
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (showScrollButtons) {
+        if (event.key === 'ArrowLeft' && canScrollLeft) {
+          event.preventDefault();
+          handleScrollLeft();
+        } else if (event.key === 'ArrowRight' && canScrollRight) {
+          event.preventDefault();
+          handleScrollRight();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [showScrollButtons, canScrollLeft, canScrollRight]);
 
   return (
     <nav
@@ -178,15 +337,47 @@ const HorizontalMenu: React.FC<HorizontalMenuProps> = ({
 
         {/* Scrollable Menu Items Container */}
         {!isMobile && (
-          <div
-            ref={menuContainerRef}
-            dir={rtldir}
-            className="flex-1 flex items-center overflow-x-auto scrollbar-hide relative"
-          >
-            <div
-              dir={rtldir}
-              className="flex items-center min-w-max px-4 gap-x-1"
-            >
+          <div className="flex-1 relative flex items-center">
+            {/* Left scroll button */}
+            {showScrollButtons && canScrollLeft && (
+              <button
+                onClick={handleScrollLeft}
+                className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-blue-800 to-transparent hover:from-blue-700 z-20 flex items-center justify-center text-white transition-colors duration-200"
+                aria-label="Scroll left"
+              >
+                <i className="fas fa-chevron-left text-sm" />
+              </button>
+            )}
+            
+            {/* Right scroll button */}
+            {showScrollButtons && (
+              <button
+                onClick={handleScrollRight}
+                className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-blue-800 to-transparent hover:from-blue-700 z-20 flex items-center justify-center text-white transition-colors duration-200"
+                aria-label="Scroll right"
+              >
+                <i className="fas fa-chevron-right text-sm" />
+              </button>
+            )}
+            
+             <div
+               ref={menuContainerRef}
+               dir={rtldir}
+               className="flex-1 flex items-center overflow-x-auto relative scrollbar-hide"
+               style={{ 
+                 scrollbarWidth: 'none', 
+                 msOverflowStyle: 'none',
+                 cursor: isDragging ? 'grabbing' : 'grab'
+               }}
+               onMouseDown={handleDragStart}
+               onMouseMove={handleDragMove}
+               onMouseUp={handleDragEnd}
+               onMouseLeave={handleDragEnd}
+             >
+              <div
+                dir={rtldir}
+                className="flex items-center min-w-max px-4 gap-x-1"
+              >
               {menuItems.map((item) => (
                 <div
                   key={item.id}
@@ -257,6 +448,7 @@ const HorizontalMenu: React.FC<HorizontalMenuProps> = ({
                   )}
                 </div>
               ))}
+              </div>
             </div>
           </div>
         )}
@@ -286,10 +478,31 @@ const HorizontalMenu: React.FC<HorizontalMenuProps> = ({
               <span className="hidden sm:inline">{t("common.logout")}</span>
             </button>
           )}
-        </div>
-      </div>
+         </div>
+       </div>
 
-      {/* Mobile Menu */}
+       {/* Draggable Scroll Indicator */}
+       {!isMobile && showScrollButtons && (
+         <div className="w-full h-1 bg-gray-300 dark:bg-gray-600 relative cursor-pointer" onClick={(e) => {
+           if (menuContainerRef.current) {
+             const rect = e.currentTarget.getBoundingClientRect();
+             const clickX = e.clientX - rect.left;
+             const percentage = clickX / rect.width;
+             const maxScroll = menuContainerRef.current.scrollWidth - menuContainerRef.current.clientWidth;
+             menuContainerRef.current.scrollLeft = percentage * maxScroll;
+           }
+         }}>
+           <div 
+             className="h-full bg-blue-500 dark:bg-blue-400 rounded-full transition-all duration-200"
+             style={{
+               width: `${Math.min(100, (menuContainerRef.current?.clientWidth || 0) / (menuContainerRef.current?.scrollWidth || 1) * 100)}%`,
+               transform: `translateX(${scrollProgress * (100 - (menuContainerRef.current?.clientWidth || 0) / (menuContainerRef.current?.scrollWidth || 1) * 100)}%)`
+             }}
+           />
+         </div>
+       )}
+
+       {/* Mobile Menu */}
       {isMobile && (
         <div
           className={`mobile-menu border-t transition-all duration-300 ${

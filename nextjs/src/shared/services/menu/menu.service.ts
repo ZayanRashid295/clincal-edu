@@ -176,7 +176,7 @@ const defaultMenuItems: MenuItem[] = [
     label: "menu.shadowMode",
     icon: "👁️",
     path: "/shadow-mode",
-    roles: ["ADMIN", "DRIVER", "PASSENGER", "FLEET_MANAGER"],
+    roles: ["ADMIN", "DRIVER", "PASSENGER", "FLEET_MANAGER", "USER", "STUDENT"],
     order: 8,
   },
   {
@@ -184,7 +184,7 @@ const defaultMenuItems: MenuItem[] = [
     label: "menu.shadowModeLegacy",
     icon: "👁️",
     path: "/shadow-mode-legacy",
-    roles: ["ADMIN", "DRIVER", "PASSENGER", "FLEET_MANAGER"],
+    roles: ["ADMIN", "DRIVER", "PASSENGER", "FLEET_MANAGER", "USER", "STUDENT"],
     order: 9,
   },
   {
@@ -234,11 +234,13 @@ export const useMenuService = () => {
   // Filter menu items based on user roles
   const filterMenuItemsByRoles = useCallback(
     (items: MenuItem[], roles: string[]): MenuItem[] => {
-      return items
+      const filtered = items
         .filter((item) => {
           // Check if user has any of the required roles for this menu item
           const hasAccess = item.roles.some((role) => roles.includes(role));
-          if (!hasAccess) return false;
+          if (!hasAccess) {
+            return false;
+          }
 
           // If item has submenu, filter submenu items as well
           if (item.submenu && item.submenu.length > 0) {
@@ -255,6 +257,9 @@ export const useMenuService = () => {
             : null,
         }))
         .sort((a, b) => a.order - b.order);
+      
+      
+      return filtered;
     },
     []
   );

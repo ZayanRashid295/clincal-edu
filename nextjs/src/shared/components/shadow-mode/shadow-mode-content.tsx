@@ -12,8 +12,11 @@ import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, AlertCircle } from "lucide-react";
 import { MedicalCase, LearningSession } from "@/shared/types/learning.types";
 import { learningService } from "@/shared/services/learning/learning.service";
+import { sampleCases } from "@/shared/data/sample-cases";
 import CaseSelection from "./case-selection";
 import { EnhancedLearningInterface } from "@/components/enhanced-learning-interface";
+import { useAuth } from "@/shared/contexts/auth-context";
+import { useShadowModeState } from "@/shared/hooks/useShadowModeState";
 
 interface ShadowModeContentProps {
   isFullScreen?: boolean;
@@ -24,16 +27,30 @@ type ViewMode = "landing" | "generate" | "nurse-report" | "selection" | "learnin
 export default function ShadowModeContent({
   isFullScreen = false,
 }: ShadowModeContentProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>("landing");
-  const [selectedCase, setSelectedCase] = useState<MedicalCase | null>(null);
-  const [currentSession, setCurrentSession] = useState<LearningSession | null>(
-    null
-  );
+  const { isAuthenticated, user } = useAuth();
+  
+  // Use custom hook for persistent state management
+  const {
+    viewMode,
+    selectedCase,
+    currentSession,
+    setViewMode,
+    setSelectedCase,
+    setCurrentSession,
+    clearState: clearShadowModeState,
+  } = useShadowModeState();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isGeneratingCase, setIsGeneratingCase] = useState(false);
   const [nurseReportData, setNurseReportData] = useState<any>(null);
   const [isGeneratingNurseReport, setIsGeneratingNurseReport] = useState(false);
+  
+  // Case loading state
+  const [allCases, setAllCases] = useState<MedicalCase[]>([]);
+  const [casesLoading, setCasesLoading] = useState(false);
+  const [casesError, setCasesError] = useState<string | null>(null);
+  const casesLoadedRef = useRef(false);
+  const loadingStartedRef = useRef(false);
   
   // Case generation form state
   const [caseFormData, setCaseFormData] = useState({
@@ -44,11 +61,6 @@ export default function ShadowModeContent({
   });
 
   // Local state management for Shadow Mode context
-  const [allCases, setAllCases] = useState<MedicalCase[]>([]);
-  const [casesLoading, setCasesLoading] = useState(false);
-  const [casesError, setCasesError] = useState<string | null>(null);
-  const casesLoadedRef = useRef(false);
-  const loadingStartedRef = useRef(false);
 
   const containerClass = isFullScreen
     ? "min-h-screen bg-background p-6"
@@ -64,7 +76,22 @@ export default function ShadowModeContent({
     setError(null);
 
     try {
-      const medicalCase = await learningService.getCaseById(caseId);
+      let medicalCase: MedicalCase;
+      
+      if (isAuthenticated && user) {
+        // Try to get case from API if authenticated
+        try {
+          medicalCase = await learningService.getCaseById(caseId);
+        } catch (apiError) {
+          console.warn("⚠️ Failed to load case from API, using sample case:", apiError);
+          // Fallback to sample case
+          medicalCase = sampleCases.find(c => c.id === caseId) || sampleCases[0];
+        }
+      } else {
+        // Use sample case if not authenticated
+        medicalCase = sampleCases.find(c => c.id === caseId) || sampleCases[0];
+      }
+      
       setSelectedCase(medicalCase);
 
       // Create a new learning session
@@ -222,6 +249,13 @@ export default function ShadowModeContent({
   // Case loading logic to maintain Shadow Mode context
   useEffect(() => {
     const loadCases = async () => {
+      // Check if user is authenticated first
+      if (!isAuthenticated || !user) {
+        console.log("🔒 User not authenticated, using sample cases for shadow mode");
+        setAllCases(sampleCases);
+        return;
+      }
+
       // Check if cases are already loaded or loading has started
       if (casesLoadedRef.current || loadingStartedRef.current) {
         return; // Cases already loaded or loading started
@@ -233,21 +267,22 @@ export default function ShadowModeContent({
       setCasesError(null);
 
       try {
+        console.log("🔐 User is authenticated, loading cases from API...");
         const cases = await learningService.getAllCases();
         setAllCases(cases);
         casesLoadedRef.current = true;
       } catch (err) {
-        const errorMessage =
-          err instanceof Error ? err.message : "Failed to load cases";
-        setCasesError(errorMessage);
-        console.error("Failed to load cases:", err);
+        console.warn("⚠️ Failed to load cases from API, falling back to sample cases:", err);
+        // Fallback to sample cases if API fails
+        setAllCases(sampleCases);
+        setCasesError("Using sample cases (API unavailable)");
       } finally {
         setCasesLoading(false);
       }
     };
 
     loadCases();
-  }, []); // Empty dependency array to run only once
+  }, [isAuthenticated, user]); // Depend on authentication state
 
   // Render learning interface if case is selected
   if (viewMode === "learning" && selectedCase && currentSession) {
