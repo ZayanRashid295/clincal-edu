@@ -24,28 +24,28 @@ const STORAGE_KEYS = {
 export function useShadowModeState(): ShadowModeState {
   // Initialize state from localStorage
   const [viewMode, setViewModeState] = useState<ViewMode>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem(STORAGE_KEYS.VIEW_MODE);
-      return (saved as ViewMode) || "landing";
-    }
+    // Always start with landing page to ensure fresh start
     return "landing";
   });
 
   const [selectedCase, setSelectedCaseState] = useState<MedicalCase | null>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem(STORAGE_KEYS.SELECTED_CASE);
-      return saved ? JSON.parse(saved) : null;
-    }
+    // Always start with no selected case to force new case generation
     return null;
   });
 
   const [currentSession, setCurrentSessionState] = useState<LearningSession | null>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem(STORAGE_KEYS.CURRENT_SESSION);
-      return saved ? JSON.parse(saved) : null;
-    }
+    // Always start with no session to force new session creation
     return null;
   });
+
+  // Clear localStorage on mount to ensure fresh start
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(STORAGE_KEYS.VIEW_MODE);
+      localStorage.removeItem(STORAGE_KEYS.SELECTED_CASE);
+      localStorage.removeItem(STORAGE_KEYS.CURRENT_SESSION);
+    }
+  }, []);
 
   // Persist state to localStorage whenever it changes
   useEffect(() => {

@@ -5,7 +5,7 @@ import { openai } from '@ai-sdk/openai'
 export async function POST(request: NextRequest) {
   try {
     console.log('🔍 [DIFFERENTIAL DIAGNOSIS API] Starting optimized differential diagnosis generation...')
-    const { context, conversation } = await request.json()
+    const { context, conversation, medicalReport } = await request.json()
     
     // Optimize: Only use recent context (last 3 exchanges)
     const recentConversation = conversation?.slice(-6) || []
@@ -22,6 +22,17 @@ export async function POST(request: NextRequest) {
 
     const { disease, symptoms, patientProfile } = context
 
+    // Include medical report context if available
+    const reportContext = medicalReport ? `
+MEDICAL REPORT CONTEXT:
+- Report Type: ${medicalReport.report_type}
+- Findings: ${medicalReport.findings}
+- Impression: ${medicalReport.impression}
+- Recommendations: ${medicalReport.recommendations}
+
+IMPORTANT: Use this medical report information to inform your differential diagnosis. The report findings should influence the probability and reasoning for each condition.
+` : ''
+
     // Optimized lightweight prompt
     const systemPrompt = `You are a medical doctor generating a differential diagnosis. Return ONLY a valid JSON array with exactly this format:
 
@@ -30,6 +41,8 @@ export async function POST(request: NextRequest) {
 Patient: ${patientProfile?.age || 'Unknown'} year old ${patientProfile?.gender || 'patient'}
 Chief Complaint: ${symptoms?.join(', ') || 'Not specified'}
 Known Disease: ${disease || 'Unknown'}
+
+${reportContext}
 
 Recent conversation:
 ${conversationText}

@@ -15,6 +15,8 @@ import type {
 } from "@/shared/types/learning.types";
 import { learningService } from "@/shared/services/learning/learning.service";
 import { sampleCases } from "@/shared/data/sample-cases";
+import { MedicalReportModal } from "@/shared/components/shadow-mode/medical-report-modal";
+import { ReportTypeSelectionModal } from "@/shared/components/shadow-mode/report-type-selection-modal";
 import { 
   differentialDiagnosisService,
   type DifferentialDiagnosisItem,
@@ -69,6 +71,7 @@ import {
   Moon,
   Shield,
   Loader2,
+  ClipboardList,
 } from "lucide-react";
 
 interface LearningInterfaceProps {
@@ -83,6 +86,11 @@ export function EnhancedLearningInterface({
   medicalCase: propMedicalCase,
 }: LearningInterfaceProps) {
   const { config } = useTheme();
+  
+  // Utility function to handle dark mode classes consistently
+  const getDarkModeClasses = (lightClass: string, darkClass: string) => {
+    return `${lightClass} dark:${darkClass}`;
+  };
   const isDarkMode = config.theme === "dark";
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -108,6 +116,14 @@ export function EnhancedLearningInterface({
   
   // Patient Information Modal state
   const [showPatientInfoModal, setShowPatientInfoModal] = useState(false);
+  
+  // Medical Report state
+  const [showMedicalReportModal, setShowMedicalReportModal] = useState(false);
+  const [showReportTypeSelection, setShowReportTypeSelection] = useState(false);
+  const [medicalReport, setMedicalReport] = useState<any>(null);
+  const [isGeneratingReport, setIsGeneratingReport] = useState(false);
+  const [conversationPaused, setConversationPaused] = useState(false);
+  const [selectedReportType, setSelectedReportType] = useState<string>('');
   
   // Focus management for accessibility
   const mainContentRef = useRef<HTMLDivElement>(null);
@@ -143,6 +159,81 @@ export function EnhancedLearningInterface({
       setIsLoadingNurseReport(false);
     }
   };
+
+  // Generate medical report - show type selection first
+  const generateMedicalReport = async () => {
+    if (!session || !propMedicalCase) return;
+    
+    // Pause conversation for report generation (but don't interrupt current speech)
+    setConversationPaused(true);
+    console.log("Conversation paused for report generation - blocking new API calls");
+    
+    // Show report type selection modal
+    setShowReportTypeSelection(true);
+  };
+
+  // Handle report type selection
+  const handleReportTypeSelected = async (reportType: string) => {
+    setSelectedReportType(reportType);
+    setShowReportTypeSelection(false);
+    setIsGeneratingReport(true);
+    setConversationPaused(true);
+    
+    try {
+      const response = await fetch("/api/learning/generate-report", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          conversation: session.conversation || [],
+          patient_info: {
+            name: propMedicalCase.patientProfile?.name || propMedicalCase?.patientProfile?.name || 'Patient',
+            age: propMedicalCase.patientProfile?.age || propMedicalCase?.age || 45,
+            gender: propMedicalCase.patientProfile?.gender || propMedicalCase?.gender || 'Unknown',
+            medical_history: propMedicalCase.history || propMedicalCase?.history || 'Not specified',
+            vitals: propMedicalCase.vitalSigns || propMedicalCase?.vitalSigns || {
+              bp: "120/80 mmHg",
+              pulse: "72 bpm",
+              temperature: "98.6°F"
+            }
+          },
+          requested_report_type: reportType
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to generate medical report");
+      }
+
+      const data = await response.json();
+      if (data.success) {
+        setMedicalReport(data.report);
+        setShowMedicalReportModal(true);
+      } else {
+        throw new Error(data.error || "Failed to generate report");
+      }
+    } catch (error) {
+      console.error("Error generating medical report:", error);
+      // Reset pause state on error
+      setConversationPaused(false);
+    } finally {
+      setIsGeneratingReport(false);
+    }
+  };
+
+  // Resume conversation after report
+  const resumeConversation = async () => {
+    setConversationPaused(false);
+    setShowMedicalReportModal(false);
+    setMedicalReport(null);
+    setSelectedReportType('');
+    console.log("Conversation resumed - continuing from where we left off");
+    
+    // The useEffect will handle the actual continuation
+    // No need to call continueConversation here to avoid double execution
+  };
+
   const [isEvaluating, setIsEvaluating] = useState<boolean>(false);
 
   // Fetch nurse report on component mount
@@ -169,6 +260,7 @@ export function EnhancedLearningInterface({
   const [debugMode, setDebugMode] = useState<boolean>(false);
   const [conversationMode, setConversationMode] = useState<"auto" | "manual">("auto");
   const [messageTimings, setMessageTimings] = useState<Map<string, { apiTime: number; speechTime: number }>>(new Map());
+
 
   // Record and playback state
   const [conversationHistory, setConversationHistory] = useState<ChatMessage[]>([]);
@@ -785,7 +877,11 @@ export function EnhancedLearningInterface({
           headers: {
             "Content-Type": "application/json",
           },
-        body: JSON.stringify({ context, conversation: [] }),
+        body: JSON.stringify({ 
+          context, 
+          conversation: [],
+          medicalReport: medicalReport || null
+        }),
         },
         doctorMessage.id,
         "Doctor Question"
@@ -827,17 +923,18 @@ export function EnhancedLearningInterface({
   const continueConversation = async () => {
     if (session.isComplete || isDiagnosisReady) return;
 
+    // Check if conversation is paused for report generation - block new conversation flow
+    if (conversationPaused) {
+      console.log("Conversation paused for report generation - blocking new conversation flow");
+      return;
+    }
+
     if (studentQuestionMode) {
       setIsProcessing(false);
       return;
     }
 
-    // In manual mode, only continue if explicitly called (not auto-triggered)
-    if (conversationMode === "manual") {
-      // This function should only be called from the manual continue button
-      // Auto-triggered calls should be blocked
-      console.log("Manual mode: continuing conversation via manual trigger");
-    }
+    console.log(`Continuing conversation in ${conversationMode} mode`);
 
     setIsProcessing(true);
 
@@ -858,7 +955,11 @@ export function EnhancedLearningInterface({
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ context, conversation: [] }),
+          body: JSON.stringify({ 
+            context, 
+            conversation: [],
+            medicalReport: medicalReport || null
+          }),
         });
 
         if (!doctorResponse.ok) {
@@ -907,6 +1008,12 @@ export function EnhancedLearningInterface({
       const lastMessage = session.conversation[session.conversation.length - 1];
 
       if (lastMessage.role === "doctor") {
+        // Check if conversation is paused for report generation - block new patient responses
+        if (conversationPaused) {
+          console.log("Conversation paused for report generation - blocking new patient response");
+          return;
+        }
+
         console.log(
           "Generating patient response to doctor question:",
           lastMessage.content.substring(0, 50)
@@ -1051,6 +1158,10 @@ export function EnhancedLearningInterface({
                   console.log("Manual mode - pausing conversation flow, waiting for manual continue");
                   setConversationStatus("idle");
                   setIsProcessing(false);
+                } else if (conversationPaused) {
+                  console.log("Conversation paused for report generation - blocking next doctor question");
+                  setConversationStatus("idle");
+                  setIsProcessing(false);
                 } else {
                 // Continue with next doctor question generation (auto mode only)
                   continueWithNextDoctorQuestion(updatedConversation);
@@ -1064,13 +1175,25 @@ export function EnhancedLearningInterface({
         
         // Old timeout logic removed - now handled in the callback above
       } else {
-        // Last message is from patient - generate next doctor question
-        if (conversationMode === "manual") {
-          console.log("Manual mode - continuing with next doctor question via manual trigger");
-          continueWithNextDoctorQuestion(session.conversation);
-        } else {
-          continueWithNextDoctorQuestion(session.conversation);
+        // Last message is from patient - pause conversation to allow report generation
+        console.log("Patient response completed - conversation paused for potential report generation");
+        setConversationStatus("idle");
+        setIsProcessing(false);
+        
+        // In auto mode, add a delay before generating next doctor question
+        // This gives time for the user to generate a report if needed
+        if (conversationMode === "auto") {
+          const delayBeforeNextQuestion = 3000; // 3 seconds delay
+          console.log(`Auto mode: waiting ${delayBeforeNextQuestion}ms before next doctor question`);
+          
+          setTimeout(() => {
+            if (!conversationPaused && !isProcessing) {
+              console.log("Auto mode: generating next doctor question after delay");
+              continueWithNextDoctorQuestion(session.conversation);
+            }
+          }, delayBeforeNextQuestion);
         }
+        // In manual mode, wait for user to click continue
       }
     } catch (error) {
       console.error("Error continuing conversation:", error);
@@ -1559,6 +1682,12 @@ export function EnhancedLearningInterface({
 
   // Update differential diagnosis based on conversation
   const updateDifferentialDiagnosis = async (conversation: ChatMessage[]) => {
+    // Check if conversation is paused for report generation
+    if (conversationPaused) {
+      console.log("Conversation paused for report generation");
+      return;
+    }
+
     try {
       console.log('🔍 [DIFFERENTIAL DIAGNOSIS] Starting differential diagnosis update...')
       const context = {
@@ -1578,7 +1707,11 @@ export function EnhancedLearningInterface({
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ context, conversation }),
+        body: JSON.stringify({ 
+          context, 
+          conversation,
+          medicalReport: medicalReport || null
+        }),
       });
       const responseTime = Date.now() - startTime;
       console.log(`🔍 Differential Diagnosis API Response Time: ${responseTime}ms`);
@@ -1607,6 +1740,12 @@ export function EnhancedLearningInterface({
     updatedConversation: ChatMessage[]
   ) => {
     try {
+      // Check if conversation is paused - block new doctor questions
+      if (conversationPaused) {
+        console.log("BLOCKED: Conversation paused - not generating next doctor question");
+        return;
+      }
+
       if (studentQuestionMode) {
         setConversationStatus("idle");
         setIsProcessing(false);
@@ -1640,7 +1779,11 @@ export function EnhancedLearningInterface({
           headers: {
             "Content-Type": "application/json",
           },
-        body: JSON.stringify({ context, conversation: updatedConversation }),
+        body: JSON.stringify({ 
+          context, 
+          conversation: updatedConversation,
+          medicalReport: medicalReport || null
+        }),
         },
         nextDoctorMessage.id,
         "Doctor Question"
@@ -1771,6 +1914,12 @@ export function EnhancedLearningInterface({
   ) => {
     if (isGeneratingThought) return;
 
+    // Check if conversation is paused for report generation
+    if (conversationPaused) {
+      console.log("Conversation paused for report generation");
+      return;
+    }
+
     setIsGeneratingThought(true);
     setCurrentThought("");
     
@@ -1791,6 +1940,7 @@ export function EnhancedLearningInterface({
             },
             instruction:
               "Generate a concise one-sentence reasoning thought (max 25 words). Focus on immediate clinical observation or next step.",
+            medicalReport: medicalReport || null
           }),
         }
       );
@@ -1833,6 +1983,12 @@ export function EnhancedLearningInterface({
 
   const evaluateWithAISupervisor = async (question: string, role: "doctor" | "student") => {
     if (!aiSupervisorEnabled) return null;
+
+    // Check if conversation is paused for report generation
+    if (conversationPaused) {
+      console.log("Conversation paused for report generation");
+      return null;
+    }
 
     const startTime = Date.now();
     setIsEvaluating(true);
@@ -2025,6 +2181,7 @@ export function EnhancedLearningInterface({
             occupation: medicalCase?.occupation || "Not specified",
           },
           instruction: "Generate a concise one-sentence reasoning thought (max 20 words). Focus on immediate clinical observation.",
+          medicalReport: medicalReport || null
         };
         
         try {
@@ -2147,6 +2304,7 @@ export function EnhancedLearningInterface({
           context: optimizedContext,
           conversation: recentConversation, // Optimized: reduced context
           currentCase: medicalCase,
+          medicalReport: medicalReport || null
         };
         
         try {
@@ -2328,6 +2486,12 @@ export function EnhancedLearningInterface({
 
   const handleStudentQuestion = async () => {
     if (!studentQuestionInput.trim() || isProcessing) return;
+
+    // Check if conversation is paused for report generation
+    if (conversationPaused) {
+      console.log("Conversation paused for report generation");
+      return;
+    }
 
     setIsProcessing(true);
     try {
@@ -2546,7 +2710,7 @@ export function EnhancedLearningInterface({
       const lastMessage = session.conversation[session.conversation.length - 1];
       
       // Auto-continue after doctor questions to generate patient response (only in auto mode)
-      if (lastMessage.role === "doctor" && conversationMode === "auto") {
+      if (lastMessage.role === "doctor" && conversationMode === "auto" && !conversationPaused) {
         // Calculate delay based on doctor question length
         const textLength = lastMessage.content.length;
         const estimatedSpeechDuration = Math.max(textLength * 50, 2000); // 50ms per character, minimum 2 seconds
@@ -2557,11 +2721,13 @@ export function EnhancedLearningInterface({
         );
         
         const autoContinueTimer = setTimeout(() => {
-          if (!isPaused && !isProcessing && !session.isComplete) {
+          if (!isPaused && !isProcessing && !session.isComplete && !conversationPaused) {
             console.log(
               "Auto-continuing after doctor question to generate patient response"
             );
             continueConversation();
+          } else if (conversationPaused) {
+            console.log("BLOCKED: Auto-continue skipped - conversation paused for report generation");
           }
         }, speechDelay);
 
@@ -2571,7 +2737,7 @@ export function EnhancedLearningInterface({
       // Note: Patient responses now handle their own next doctor question generation
       // No auto-continue needed after patient responses
     }
-  }, [isPaused, isProcessing, session.isComplete, session.conversation.length, studentQuestionMode, conversationMode]);
+  }, [isPaused, isProcessing, session.isComplete, session.conversation.length, studentQuestionMode, conversationMode, conversationPaused]);
 
   // Cleanup streaming timeout on unmount
   useEffect(() => {
@@ -2676,11 +2842,7 @@ export function EnhancedLearningInterface({
       >
         {/* Left Section - Title */}
         <div className="flex items-center">
-          <h1
-            className={`text-2xl font-bold ${
-              isDarkMode ? "text-white" : "text-gray-900"
-            }`}
-          >
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
             Medical Training Simulator
           </h1>
         </div>
@@ -2738,13 +2900,19 @@ export function EnhancedLearningInterface({
               Patient Info
             </button>
 
-            {/* Ask Doctor Button */}
+
+            {/* Generate Report Button */}
             <button
-              onClick={handleAskDoctorPopup}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all bg-blue-600 hover:bg-blue-700 text-white"
+              onClick={generateMedicalReport}
+              disabled={isGeneratingReport || conversationPaused}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all bg-green-600 hover:bg-green-700 disabled:bg-gray-400 text-white"
             >
-              <MessageCircle size={14} />
-              Ask Doctor
+              {isGeneratingReport ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <ClipboardList size={14} />
+              )}
+              {isGeneratingReport ? 'Generating...' : 'Generate Report'}
             </button>
             
             {/* Debug Mode Toggle */}
@@ -2784,11 +2952,7 @@ export function EnhancedLearningInterface({
             
             {/* Speaking Indicator */}
             {(isSpeaking.doctor || isSpeaking.patient) && (
-              <div
-                className={`flex items-center gap-2 text-sm ${
-                  isDarkMode ? "text-gray-300" : "text-gray-600"
-                }`}
-              >
+              <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
                 <div className="w-2 h-2 bg-blue-400 rounded-full animate-pulse"></div>
                 <span>
                   {currentSpeaker === "doctor"
@@ -2805,7 +2969,7 @@ export function EnhancedLearningInterface({
               ? "bg-slate-900 border-slate-600 text-slate-200"
               : "bg-white border-gray-300 text-gray-800 shadow-sm"
           }`}>
-            <Clock size={14} className={isDarkMode ? "text-slate-400" : "text-gray-500"} />
+            <Clock size={14} className="text-gray-500 dark:text-slate-400" />
             <span className="font-mono text-sm font-medium tracking-wider">
               {currentDuration}
             </span>
@@ -2814,7 +2978,7 @@ export function EnhancedLearningInterface({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => window.history.back()}
+            onClick={() => window.location.href = "/dashboard"}
             className={`${
               isDarkMode 
                 ? "text-gray-300 border-gray-600 hover:bg-slate-700"
@@ -2958,21 +3122,9 @@ export function EnhancedLearningInterface({
           </div>
 
           {/* Conversation Transcript */}
-          <div
-            className={`flex-1 flex flex-col transition-colors duration-300 ${
-              isDarkMode ? "bg-slate-800" : "bg-white"
-            }`}
-          >
-            <div
-              className={`px-6 py-3 border-b flex justify-between items-center transition-colors duration-300 ${
-                isDarkMode ? "border-slate-700" : "border-gray-200"
-              }`}
-            >
-              <h2
-                className={`text-lg font-bold flex items-center gap-2 ${
-                  isDarkMode ? "text-white" : "text-gray-900"
-                }`}
-              >
+        <div className="flex-1 flex flex-col transition-colors duration-300 bg-white dark:bg-slate-800">
+            <div className="px-6 py-3 border-b flex justify-between items-center transition-colors duration-300 border-gray-200 dark:border-slate-700">
+              <h2 className="text-lg font-bold flex items-center gap-2 text-gray-900 dark:text-white">
                 <MessageCircle size={20} />
                 Live Conversation
               </h2>
@@ -3361,11 +3513,7 @@ export function EnhancedLearningInterface({
         </div>
 
         {/* Middle Column - Doctor's Thoughts & Student Input */}
-        <div
-          className={`w-[30%] lg:w-[30%] md:w-[35%] sm:w-[40%] flex flex-col transition-colors duration-300 ${
-            isDarkMode ? "bg-slate-850" : "bg-gray-50"
-          }`}
-        >
+          <div className="w-[30%] lg:w-[30%] md:w-[35%] sm:w-[40%] flex flex-col transition-colors duration-300 bg-gray-50 dark:bg-slate-850">
           {/* Doctor's Thought Process */}
           <div
             className={`h-[300px] border-r flex flex-col transition-colors duration-300 ${
@@ -3594,21 +3742,11 @@ export function EnhancedLearningInterface({
 
         {/* Right Column - Differential Diagnosis */}
         <div
-          className={`w-[40%] lg:w-[40%] md:w-[35%] sm:w-[60%] flex flex-col transition-colors duration-300 ${
-            isDarkMode ? "bg-slate-800" : "bg-white"
-          }`}
+          className="w-[40%] lg:w-[40%] md:w-[35%] sm:w-[60%] flex flex-col transition-colors duration-300 bg-white dark:bg-slate-800"
           style={{ maxWidth: '500px' }}
         >
-          <div
-            className={`px-6 py-4 border-b transition-colors duration-300 ${
-              isDarkMode ? "border-slate-700" : "border-gray-200"
-            }`}
-          >
-            <h2
-              className={`text-lg font-bold ${
-                isDarkMode ? "text-white" : "text-gray-900"
-              }`}
-            >
+          <div className="px-6 py-4 border-b transition-colors duration-300 border-gray-200 dark:border-slate-700">
+            <h2 className="text-lg font-bold text-gray-900 dark:text-white">
               Differential Diagnosis
             </h2>
           </div>
@@ -4228,8 +4366,8 @@ export function EnhancedLearningInterface({
                 <button
                   onClick={() => {
                     setShowDiagnosisModal(false);
-                    // Navigate to main learning mode page
-                    window.location.href = "/learning-mode";
+                    // Navigate to dashboard
+                    window.location.href = "/dashboard";
                   }}
                   className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 px-6 rounded-xl transition-colors flex items-center justify-center gap-2"
                 >
@@ -4354,6 +4492,52 @@ export function EnhancedLearningInterface({
           </div>
         </div>
       )}
+
+      {/* Report Type Selection Modal */}
+      <ReportTypeSelectionModal
+        isOpen={showReportTypeSelection}
+        onClose={() => {
+          setShowReportTypeSelection(false);
+          // Resume conversation if user closes without selecting
+          setConversationPaused(false);
+          console.log("Conversation resumed - report generation cancelled");
+        }}
+        onSelectReportType={handleReportTypeSelected}
+        isGenerating={isGeneratingReport}
+      />
+
+      {/* Medical Report Modal */}
+      <MedicalReportModal
+        isOpen={showMedicalReportModal}
+        onClose={() => setShowMedicalReportModal(false)}
+        report={medicalReport}
+        onResumeConversation={resumeConversation}
+        reportType={selectedReportType}
+      />
+
+      {/* Floating Ask Doctor Button */}
+      <button
+        onClick={handleAskDoctorPopup}
+        className="fixed bottom-6 left-6 bg-blue-600 hover:bg-blue-700 text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-300 flex items-center gap-2 px-4 py-3 z-50 group"
+        title="Ask Doctor a Question"
+      >
+        <div className="relative">
+          {/* Sparkle icons */}
+          <div className="absolute -top-1 -right-1 w-3 h-3 text-white opacity-80 group-hover:opacity-100 transition-opacity">
+            <svg viewBox="0 0 24 24" fill="currentColor" className="w-full h-full">
+              <path d="M12 2l2.4 7.2h7.6l-6 4.8 2.4 7.2L12 17.6l-6 4.8 2.4-7.2L2 9.2h7.6L12 2z"/>
+            </svg>
+          </div>
+          <div className="absolute -bottom-1 -left-1 w-2 h-2 text-white opacity-60 group-hover:opacity-80 transition-opacity">
+            <svg viewBox="0 0 24 24" fill="currentColor" className="w-full h-full">
+              <path d="M12 2l1.5 4.5h4.5l-3.5 2.5 1.5 4.5L12 13l-3.5 2.5 1.5-4.5L6 6.5h4.5L12 2z"/>
+            </svg>
+          </div>
+          {/* Main icon */}
+          <MessageCircle className="w-5 h-5" />
+        </div>
+        <span className="text-sm font-medium">Ask Doctor</span>
+      </button>
     </div>
   );
 }
