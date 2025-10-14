@@ -17,6 +17,7 @@ import { learningService } from "@/shared/services/learning/learning.service";
 import { sampleCases } from "@/shared/data/sample-cases";
 import { MedicalReportModal } from "@/shared/components/shadow-mode/medical-report-modal";
 import { ReportTypeSelectionModal } from "@/shared/components/shadow-mode/report-type-selection-modal";
+import { ReportManagementModal } from "@/shared/components/shadow-mode/report-management-modal";
 import { 
   differentialDiagnosisService,
   type DifferentialDiagnosisItem,
@@ -120,6 +121,7 @@ export function EnhancedLearningInterface({
   // Medical Report state
   const [showMedicalReportModal, setShowMedicalReportModal] = useState(false);
   const [showReportTypeSelection, setShowReportTypeSelection] = useState(false);
+  const [showReportManagement, setShowReportManagement] = useState(false);
   const [medicalReport, setMedicalReport] = useState<any>(null);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const [conversationPaused, setConversationPaused] = useState(false);
@@ -160,7 +162,7 @@ export function EnhancedLearningInterface({
     }
   };
 
-  // Generate medical report - show type selection first
+  // Generate medical report - show report management interface
   const generateMedicalReport = async () => {
     if (!session || !propMedicalCase) return;
     
@@ -168,7 +170,14 @@ export function EnhancedLearningInterface({
     setConversationPaused(true);
     console.log("Conversation paused for report generation - blocking new API calls");
     
-    // Show report type selection modal
+    // Show report management modal
+    setShowReportManagement(true);
+  };
+
+  // Handle generating new report from report management modal
+  const handleGenerateNewReport = async (reportType: string) => {
+    setSelectedReportType(reportType);
+    setShowReportManagement(false);
     setShowReportTypeSelection(true);
   };
 
@@ -4504,6 +4513,20 @@ export function EnhancedLearningInterface({
         }}
         onSelectReportType={handleReportTypeSelected}
         isGenerating={isGeneratingReport}
+      />
+
+      {/* Report Management Modal */}
+      <ReportManagementModal
+        isOpen={showReportManagement}
+        onClose={() => {
+          setShowReportManagement(false);
+          // Resume conversation if user closes without generating
+          setConversationPaused(false);
+        }}
+        onGenerateNew={handleGenerateNewReport}
+        medicalReport={medicalReport}
+        isGeneratingReport={isGeneratingReport}
+        patientInfo={session?.patientProfile}
       />
 
       {/* Medical Report Modal */}
