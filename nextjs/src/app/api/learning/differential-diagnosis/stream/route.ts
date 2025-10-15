@@ -57,7 +57,6 @@ Generate 4 realistic medical conditions with probabilities that sum to 100. Retu
       model: openai('gpt-4o-mini'),
       system: systemPrompt,
       prompt: `Generate differential diagnosis.`,
-      maxTokens: 600, // Reduced from 800
       temperature: 0.7,
     })
 

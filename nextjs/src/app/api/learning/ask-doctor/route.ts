@@ -14,7 +14,6 @@ export async function POST(request: NextRequest) {
 
     const { text } = await generateText({
       model: openai("gpt-4o-mini"),
-      maxTokens: 300,
       system: `You are an experienced medical educator and doctor. A medical student is observing a patient consultation and has asked you a question.
 
 Provide a clear, educational response that helps the student understand:

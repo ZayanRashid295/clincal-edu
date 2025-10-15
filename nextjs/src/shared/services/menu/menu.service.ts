@@ -180,14 +180,6 @@ const defaultMenuItems: MenuItem[] = [
     order: 8,
   },
   {
-    id: "shadow-mode-legacy",
-    label: "menu.shadowModeLegacy",
-    icon: "👁️",
-    path: "/shadow-mode-legacy",
-    roles: ["ADMIN", "DRIVER", "PASSENGER", "FLEET_MANAGER", "USER", "STUDENT"],
-    order: 9,
-  },
-  {
     id: "admin",
     label: "menu.admin",
     icon: "⚙️",

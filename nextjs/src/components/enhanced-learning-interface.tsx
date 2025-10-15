@@ -79,12 +79,16 @@ interface LearningInterfaceProps {
   session: LearningSession;
   onSessionUpdate: (session: LearningSession) => void;
   medicalCase?: any;
+  isFullHeight?: boolean;
+  onEndCase?: () => void;
 }
 
 export function EnhancedLearningInterface({
   session,
   onSessionUpdate,
   medicalCase: propMedicalCase,
+  isFullHeight = true,
+  onEndCase,
 }: LearningInterfaceProps) {
   const { config } = useTheme();
   
@@ -92,20 +96,16 @@ export function EnhancedLearningInterface({
   const getDarkModeClasses = (lightClass: string, darkClass: string) => {
     return `${lightClass} dark:${darkClass}`;
   };
-  const isDarkMode = config.theme === "dark";
+  
+  // Hydration state to prevent SSR/client mismatch
+  const [isHydrated, setIsHydrated] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [showResumePrompt, setShowResumePrompt] = useState(false);
   const [hasLoadedSession, setHasLoadedSession] = useState(false);
-  const [justResumed, setJustResumed] = useState(false);
   const [showPatientDetails, setShowPatientDetails] = useState(true);
-  const [conversationSpeed, setConversationSpeed] = useState(1);
-  const lastResumedSessionId = useRef<string | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const thoughtsScrollRef = useRef<HTMLDivElement>(null);
-  const isUserScrollingRef = useRef(false);
-  const lastScrollTopRef = useRef(0);
 
   // AI Supervisor state
   const [aiSupervisorEnabled, setAiSupervisorEnabled] = useState<boolean>(true);
@@ -131,6 +131,13 @@ export function EnhancedLearningInterface({
   const mainContentRef = useRef<HTMLDivElement>(null);
   const [announcement, setAnnouncement] = useState<string>("");
 
+  // Ensure hydration is complete before rendering theme-dependent content
+  useEffect(() => {
+    setIsHydrated(true);
+  }, []);
+  
+  const isDarkMode = isHydrated && config.theme === "dark";
+
   // Fetch nurse report data
   const fetchNurseReport = async () => {
     if (!propMedicalCase || nurseReportData) return;
@@ -151,7 +158,6 @@ export function EnhancedLearningInterface({
       if (response.ok) {
         const data = await response.json();
         setNurseReportData(data);
-        console.log('✅ Nurse report fetched:', data);
       } else {
         console.error('Failed to fetch nurse report:', await response.text());
       }
@@ -543,13 +549,42 @@ export function EnhancedLearningInterface({
     setAskDoctorResponse("");
   };
 
+  // Helper function to pause conversation
+  const pauseConversation = () => {
+    setConversationStatus("idle");
+    setIsProcessing(false);
+  };
+
   // Debug and Conversation Mode handlers
   const handleDebugModeToggle = () => {
     setDebugMode(!debugMode);
   };
 
   const handleConversationModeToggle = () => {
-    setConversationMode(conversationMode === "auto" ? "manual" : "auto");
+    const newMode = conversationMode === "auto" ? "manual" : "auto";
+    setConversationMode(newMode);
+    
+    // If switching to auto mode and the last message is from a patient, continue the conversation
+    if (newMode === "auto" && session.conversation.length > 0) {
+      const lastMessage = session.conversation[session.conversation.length - 1];
+      if (lastMessage.role === "patient" && !isProcessing && !session.isComplete) {
+        setTimeout(() => {
+          continueWithNextDoctorQuestion(session.conversation);
+        }, 100);
+      }
+    }
+    
+    // If switching to manual mode, ensure conversation is paused
+    if (newMode === "manual") {
+      setIsProcessing(false);
+      setConversationStatus("idle");
+      
+      // Cancel any pending auto timeout
+      if (autoContinueTimeoutRef.current) {
+        clearTimeout(autoContinueTimeoutRef.current);
+        autoContinueTimeoutRef.current = null;
+      }
+    }
   };
 
   const handleContinueConversation = () => {
@@ -558,6 +593,13 @@ export function EnhancedLearningInterface({
     if (studentQuestionMode) return;
     
     const lastMessage = session.conversation[session.conversation.length - 1];
+    
+    // In manual mode, if the last message is from a patient, generate next doctor question
+    if (conversationMode === "manual" && lastMessage.role === "patient") {
+      console.log("Manual mode: generating next doctor question after patient response");
+      continueWithNextDoctorQuestion(session.conversation);
+      return;
+    }
     
     // Continue conversation regardless of last message role
     // The continueConversation function will handle the logic internally
@@ -581,7 +623,6 @@ export function EnhancedLearningInterface({
       const endTime = performance.now();
       const apiTime = Math.round(endTime - startTime);
       
-      console.log(`📊 ${apiName} API Response Time: ${apiTime}ms`);
       
       // Record API timing
       setMessageTimings(prev => {
@@ -732,6 +773,7 @@ export function EnhancedLearningInterface({
   const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const isPlayingSpeechRef = useRef(false);
   const spokenMessagesRef = useRef<Set<string>>(new Set());
+  const autoContinueTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const [doctorThoughts, setDoctorThoughts] = useState<
     Array<{ time: string; thought: string; apiTime?: number; loading?: boolean }>
@@ -907,9 +949,7 @@ export function EnhancedLearningInterface({
       doctorMessage.explanation = "";
 
       // Start streaming the doctor question immediately
-      console.log("🎬 Starting initial doctor question streaming...");
-      streamText(question, "doctor", () => {
-        console.log("🎬 Initial doctor question streaming completed - triggering parallel API calls");
+        streamText(question, "doctor", () => {
         // After streaming completes, add to conversation
       const updatedSession = {
         ...session,
@@ -919,7 +959,6 @@ export function EnhancedLearningInterface({
         clearStreaming();
 
         // Trigger parallel API calls after initial doctor question
-        console.log("🚀 About to call handleParallelAPICalls for initial doctor question...");
         handleParallelAPICalls(doctorMessage, [doctorMessage]);
       }, doctorMessage.id);
     } catch (error) {
@@ -932,9 +971,9 @@ export function EnhancedLearningInterface({
   const continueConversation = async () => {
     if (session.isComplete || isDiagnosisReady) return;
 
-    // Check if conversation is paused for report generation - block new conversation flow
-    if (conversationPaused) {
-      console.log("Conversation paused for report generation - blocking new conversation flow");
+    // Check if conversation is paused - block new conversation flow
+    if (conversationPaused || isPaused) {
+      console.log("Conversation paused - blocking new conversation flow");
       return;
     }
 
@@ -989,14 +1028,9 @@ export function EnhancedLearningInterface({
         const doctorTextLength = question.length;
         const doctorSpeechDuration = Math.max(doctorTextLength * 50, 2000);
 
-        console.log(
-          `Initial doctor question length: ${doctorTextLength} chars, estimated speech duration: ${doctorSpeechDuration}ms`
-        );
         
         // Start streaming the doctor question immediately
-        console.log("🎬 Starting doctor question streaming...");
         streamText(question, "doctor", () => {
-          console.log("🎬 Doctor question streaming completed - triggering parallel API calls");
           // After streaming completes, add to conversation and start speech
           const updatedSession = {
             ...session,
@@ -1006,7 +1040,6 @@ export function EnhancedLearningInterface({
           clearStreaming();
           
           // Trigger parallel API calls after doctor question
-          console.log("🚀 About to call handleParallelAPICalls...");
           handleParallelAPICalls(doctorMessage, [doctorMessage]);
         }, doctorMessage.id);
 
@@ -1093,12 +1126,6 @@ export function EnhancedLearningInterface({
         if (sentences.length > 2) {
           patientResponseText = sentences.slice(0, 2).join(".") + ".";
         }
-        console.log(
-          "Patient response generated:",
-          patientResponseText.substring(0, 50),
-          "isComplete:",
-          isComplete
-        );
 
         // Update the message with the actual content
         patientMessage.content = patientResponseText;
@@ -1123,9 +1150,6 @@ export function EnhancedLearningInterface({
           3000
         ); // 50ms per character, minimum 3 seconds
 
-        console.log(
-          `Patient response length: ${patientTextLength} chars, estimated speech duration: ${estimatedPatientSpeechDuration}ms`
-        );
 
         // Note: Doctor thought and differential diagnosis are now handled in parallel API calls
         
@@ -1138,6 +1162,9 @@ export function EnhancedLearningInterface({
           };
           onSessionUpdate(updatedSession);
           clearStreaming();
+          
+          // Update differential diagnosis after patient response
+          updateDifferentialDiagnosis(updatedConversation);
           
           // Note: Parallel API calls are only triggered after doctor questions, not patient responses
           
@@ -1160,20 +1187,15 @@ export function EnhancedLearningInterface({
               if (!shouldTerminate) {
                 // Check if student mode is enabled before continuing
                 if (studentQuestionMode) {
-                  console.log("Student question mode enabled - pausing conversation flow");
-                  setConversationStatus("idle");
-                  setIsProcessing(false);
+                  pauseConversation();
                 } else if (conversationMode === "manual") {
-                  console.log("Manual mode - pausing conversation flow, waiting for manual continue");
-                  setConversationStatus("idle");
-                  setIsProcessing(false);
+                  pauseConversation();
                 } else if (conversationPaused) {
-                  console.log("Conversation paused for report generation - blocking next doctor question");
-                  setConversationStatus("idle");
-                  setIsProcessing(false);
-                } else {
-                // Continue with next doctor question generation (auto mode only)
+                  pauseConversation();
+                } else if (conversationMode === "auto") {
                   continueWithNextDoctorQuestion(updatedConversation);
+                } else {
+                  pauseConversation();
                 }
               }
               }
@@ -1185,24 +1207,27 @@ export function EnhancedLearningInterface({
         // Old timeout logic removed - now handled in the callback above
       } else {
         // Last message is from patient - pause conversation to allow report generation
-        console.log("Patient response completed - conversation paused for potential report generation");
-        setConversationStatus("idle");
-        setIsProcessing(false);
+        pauseConversation();
         
         // In auto mode, add a delay before generating next doctor question
         // This gives time for the user to generate a report if needed
         if (conversationMode === "auto") {
           const delayBeforeNextQuestion = 3000; // 3 seconds delay
-          console.log(`Auto mode: waiting ${delayBeforeNextQuestion}ms before next doctor question`);
           
-          setTimeout(() => {
-            if (!conversationPaused && !isProcessing) {
-              console.log("Auto mode: generating next doctor question after delay");
+          // Clear any existing timeout
+          if (autoContinueTimeoutRef.current) {
+            clearTimeout(autoContinueTimeoutRef.current);
+          }
+          
+          autoContinueTimeoutRef.current = setTimeout(() => {
+            if (!conversationPaused && !isProcessing && conversationMode === "auto") {
               continueWithNextDoctorQuestion(session.conversation);
             }
           }, delayBeforeNextQuestion);
+        } else if (conversationMode === "manual") {
+          // In manual mode, wait for user to click continue
+          pauseConversation();
         }
-        // In manual mode, wait for user to click continue
       }
     } catch (error) {
       console.error("Error continuing conversation:", error);
@@ -1218,26 +1243,18 @@ export function EnhancedLearningInterface({
       const isNotPlaying = !isPlayingSpeechRef.current;
       const isNotPaused = !isAudioPaused;
 
-      console.log(
-        `Checking speech status - Queue empty: ${isQueueEmpty}, Not playing: ${isNotPlaying}, Not paused: ${isNotPaused}`
-      );
 
       // If audio is paused but there are items in queue, try to resume
       if (!isQueueEmpty && isAudioPaused && !isPlayingSpeechRef.current) {
-        console.log(
-          "Audio is paused with items in queue, attempting to resume..."
-        );
         resumeAudio();
       }
 
       // If audio is playing but marked as paused, fix the state
       if (isPlayingSpeechRef.current && isAudioPaused) {
-        console.log("Audio is playing but marked as paused, fixing state...");
         setIsAudioPaused(false);
       }
       
       if (isQueueEmpty && isNotPlaying && isNotPaused) {
-        console.log("Speech completed, proceeding with diagnosis check");
         callback();
       } else {
         // Check again in 200ms
@@ -1343,14 +1360,7 @@ export function EnhancedLearningInterface({
       // Ensure voices are loaded
       const loadVoices = () => {
         const voices = synth.getVoices();
-        console.log(
-          `Speech synthesis initialized with ${voices.length} voices`
-        );
         if (voices.length > 0) {
-          console.log(
-            "Available voices:",
-            voices.map((v) => v.name)
-          );
         }
       };
       
@@ -1365,7 +1375,6 @@ export function EnhancedLearningInterface({
         const testUtterance = new SpeechSynthesisUtterance("");
         testUtterance.volume = 0;
         synth.speak(testUtterance);
-        console.log("Speech synthesis initialized with dummy utterance");
       };
       
       // Initialize on first user interaction
@@ -1388,10 +1397,6 @@ export function EnhancedLearningInterface({
 
   // Enhanced speech queue system with real-time streaming and timing
   const addToSpeechQueue = (text: string, voice: "doctor" | "patient", messageId?: string) => {
-    console.log(
-      `Adding to speech queue: ${voice} - "${text.substring(0, 100)}..."`
-    );
-    console.log(`Queue length before adding: ${speechQueueRef.current.length}`);
     
     const speechStartTime = performance.now();
     speechQueueRef.current.push({ 
@@ -1400,15 +1405,10 @@ export function EnhancedLearningInterface({
       messageId,
       speechStartTime 
     });
-    
-    console.log(`Queue length after adding: ${speechQueueRef.current.length}`);
     processNextInQueue();
   };
 
   const processNextInQueue = () => {
-    console.log(
-      `Processing queue - isPlaying: ${isPlayingSpeechRef.current}, queueLength: ${speechQueueRef.current.length}, isAudioPaused: ${isAudioPaused}`
-    );
 
     if (isPlayingSpeechRef.current || speechQueueRef.current.length === 0) {
       return;
@@ -1416,26 +1416,20 @@ export function EnhancedLearningInterface({
 
     // If audio is paused, try to resume it
     if (isAudioPaused) {
-      console.log("Audio is paused, attempting to resume...");
       resumeAudio();
       return;
     }
 
     // If audio is playing but marked as paused, fix the state
     if (isPlayingSpeechRef.current && isAudioPaused) {
-      console.log("Audio is playing but marked as paused, fixing state...");
       setIsAudioPaused(false);
     }
 
     const nextItem = speechQueueRef.current.shift();
     if (!nextItem || !speechSynthesis) {
-      console.log(
-        `Cannot process queue - nextItem: ${!!nextItem}, speechSynthesis: ${!!speechSynthesis}`
-      );
       return;
     }
 
-    console.log(`Processing speech: ${nextItem.voice} - "${nextItem.text}"`);
 
     isPlayingSpeechRef.current = true;
     const utterance = new SpeechSynthesisUtterance(nextItem.text);
@@ -1474,35 +1468,23 @@ export function EnhancedLearningInterface({
       setIsSpeaking((prev) => ({ ...prev, [nextItem.voice]: true }));
       setCurrentSpeaker(nextItem.voice);
       speechStartTimeRef.current = Date.now();
-      console.log(
-        `${nextItem.voice} started speaking: "${nextItem.text.substring(
-          0,
-          50
-        )}..."`
-      );
     };
 
     utterance.onend = () => {
       const speechDuration = speechStartTimeRef.current
         ? Date.now() - speechStartTimeRef.current
         : 0;
-      console.log(
-        `${nextItem.voice} finished speaking after ${speechDuration}ms`
-      );
       
       // Record speech timing if messageId is provided
       if (nextItem.messageId) {
-        console.log(`📊 Recording speech time for message ${nextItem.messageId}: ${speechDuration}ms`);
         setMessageTimings(prev => {
           const current = prev.get(nextItem.messageId!) || { apiTime: 0, speechTime: 0 };
           const newTimings = new Map(prev.set(nextItem.messageId!, { ...current, speechTime: speechDuration }));
-          console.log(`📊 Speech Time recorded for message ${nextItem.messageId}: ${speechDuration}ms`);
           return newTimings;
         });
         
         // Force a re-render to update the UI with the new timing
         setTimeout(() => {
-          console.log(`📊 Forcing UI update for message ${nextItem.messageId} with speech time ${speechDuration}ms`);
         }, 50);
       }
       
@@ -1539,7 +1521,6 @@ export function EnhancedLearningInterface({
 
     try {
       speechSynthesis.speak(utterance);
-      console.log(`Speech utterance queued for ${nextItem.voice}`);
     } catch (error) {
       console.error("Error speaking utterance:", error);
       isPlayingSpeechRef.current = false;
@@ -1589,36 +1570,15 @@ export function EnhancedLearningInterface({
     // Check if user is at the bottom (within 50px threshold)
     const isAtBottom = scrollHeight - scrollTop - clientHeight < 50;
     
-    // Only auto-scroll if user is at the bottom or hasn't manually scrolled
-    if (isAtBottom || !isUserScrollingRef.current) {
-      setTimeout(() => {
-        scrollContainer.scrollTo({
-          top: scrollContainer.scrollHeight,
-          behavior: "smooth",
-        });
-      }, 100);
-    }
+    // Auto-scroll to bottom
+    setTimeout(() => {
+      scrollContainer.scrollTo({
+        top: scrollContainer.scrollHeight,
+        behavior: "smooth",
+      });
+    }, 100);
   };
 
-  // Handle user scroll detection
-  const handleScroll = () => {
-    if (!scrollAreaRef.current) return;
-    
-    const scrollContainer = scrollAreaRef.current;
-    const currentScrollTop = scrollContainer.scrollTop;
-    
-    // Detect if user is manually scrolling (not programmatic)
-    if (Math.abs(currentScrollTop - lastScrollTopRef.current) > 5) {
-      isUserScrollingRef.current = true;
-      
-      // Reset user scrolling flag after a delay
-      setTimeout(() => {
-        isUserScrollingRef.current = false;
-      }, 2000);
-    }
-    
-    lastScrollTopRef.current = currentScrollTop;
-  };
 
   // Enhanced text streaming function with continuous speech
   const streamText = (text: string, role: string, onComplete?: () => void, messageId?: string) => {
@@ -1699,6 +1659,15 @@ export function EnhancedLearningInterface({
 
     try {
       console.log('🔍 [DIFFERENTIAL DIAGNOSIS] Starting differential diagnosis update...')
+      
+      // Add loading state immediately
+      setDifferentialDiagnosis([{
+        condition: "Analyzing...",
+        probability: 0,
+        reason: "Generating differential diagnosis",
+        category: "loading" as any
+      }]);
+      
       const context = {
         caseId: session.caseId,
         disease: session.disease,
@@ -1741,6 +1710,33 @@ export function EnhancedLearningInterface({
       console.log("🔍 Updated differential diagnosis via updateDifferentialDiagnosis:", diagnosis);
     } catch (error) {
       console.error("Error updating differential diagnosis:", error);
+      // Reset to default state on error
+      setDifferentialDiagnosis([
+        {
+          condition: "Primary Diagnosis",
+          probability: 0,
+          reason: "Most likely based on presenting symptoms and history",
+          category: "primary",
+        },
+        {
+          condition: "Secondary Consideration",
+          probability: 0,
+          reason: "Alternative diagnosis requiring further evaluation",
+          category: "secondary",
+        },
+        {
+          condition: "Rare Condition",
+          probability: 0,
+          reason: "Less common but important to consider",
+          category: "rare",
+        },
+        {
+          condition: "Rule Out",
+          probability: 0,
+          reason: "Important differential requiring exclusion",
+          category: "rule-out",
+        },
+      ]);
     }
   };
 
@@ -1750,14 +1746,13 @@ export function EnhancedLearningInterface({
   ) => {
     try {
       // Check if conversation is paused - block new doctor questions
-      if (conversationPaused) {
+      if (conversationPaused || isPaused) {
         console.log("BLOCKED: Conversation paused - not generating next doctor question");
         return;
       }
 
       if (studentQuestionMode) {
-        setConversationStatus("idle");
-        setIsProcessing(false);
+        pauseConversation();
         return;
       }
       
@@ -2079,6 +2074,12 @@ export function EnhancedLearningInterface({
     console.log(`🚀 Starting parallel API calls after ${message.role} message...`);
     console.log(`📝 Message content:`, message.content);
     console.log(`📊 Conversation history length:`, conversationHistory.length);
+
+    // Check if conversation is paused - block API calls
+    if (isPaused || conversationPaused) {
+      console.log("BLOCKED: Conversation paused - skipping API calls");
+      return;
+    }
 
     // Check network connectivity
     if (!navigator.onLine) {
@@ -2612,6 +2613,9 @@ export function EnhancedLearningInterface({
                 conversation: finalConversation,
               };
               onSessionUpdate(finalSession);
+              
+              // Update differential diagnosis after patient response
+              updateDifferentialDiagnosis(finalConversation);
             }
           } catch (error) {
             console.error("Patient Response API Error:", error);
@@ -2748,11 +2752,14 @@ export function EnhancedLearningInterface({
     }
   }, [isPaused, isProcessing, session.isComplete, session.conversation.length, studentQuestionMode, conversationMode, conversationPaused]);
 
-  // Cleanup streaming timeout on unmount
+  // Cleanup timeouts on unmount
   useEffect(() => {
     return () => {
       if (streamingTimeoutRef.current) {
         clearTimeout(streamingTimeoutRef.current);
+      }
+      if (autoContinueTimeoutRef.current) {
+        clearTimeout(autoContinueTimeoutRef.current);
       }
     };
   }, []);
@@ -2830,10 +2837,22 @@ export function EnhancedLearningInterface({
     );
   }
 
+  // Show loading state until hydration is complete
+  if (!isHydrated) {
+    return (
+      <div className="h-screen w-full flex items-center justify-center bg-gray-50">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-500 mx-auto"></div>
+          <p className="mt-4 text-gray-600">Loading...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={mainContentRef}
-      className={`h-screen w-full overflow-hidden flex flex-col transition-colors duration-300 ${
+      className={`${isFullHeight ? 'h-screen' : 'h-full'} w-full overflow-hidden flex flex-col transition-colors duration-300 ${
       isDarkMode 
           ? "bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900"
           : "bg-gradient-to-br from-gray-50 via-white to-gray-100"
@@ -2984,19 +3003,37 @@ export function EnhancedLearningInterface({
             </span>
           </div>
           
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => window.location.href = "/dashboard"}
-            className={`${
-              isDarkMode 
-                ? "text-gray-300 border-gray-600 hover:bg-slate-700"
-                : "text-gray-600 border-gray-300 hover:bg-gray-100"
-            }`}
-          >
-            <ArrowLeft size={16} className="mr-2" />
-            Back
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => window.location.href = "/dashboard"}
+              className={`${
+                isDarkMode 
+                  ? "text-gray-300 border-gray-600 hover:bg-slate-700"
+                  : "text-gray-600 border-gray-300 hover:bg-gray-100"
+              }`}
+            >
+              <ArrowLeft size={16} className="mr-2" />
+              Back
+            </Button>
+            
+            {onEndCase && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onEndCase}
+                className={`${
+                  isDarkMode 
+                    ? "text-red-300 border-red-600 hover:bg-red-900/20"
+                    : "text-red-600 border-red-300 hover:bg-red-50"
+                }`}
+              >
+                <X size={16} className="mr-2" />
+                End Case
+              </Button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -3273,7 +3310,6 @@ export function EnhancedLearningInterface({
             </div>
             <div 
               ref={scrollAreaRef}
-              onScroll={handleScroll}
               className="h-[calc(70vh-120px)] overflow-y-auto px-6 py-4 space-y-3 scroll-smooth conversation-scroll"
             >
               {messages.length === 0 ? (
@@ -4527,6 +4563,7 @@ export function EnhancedLearningInterface({
         medicalReport={medicalReport}
         isGeneratingReport={isGeneratingReport}
         patientInfo={session?.patientProfile}
+        caseId={session?.caseId}
       />
 
       {/* Medical Report Modal */}

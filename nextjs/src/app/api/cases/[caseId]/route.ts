@@ -3,10 +3,10 @@ import { sampleCases } from '@/lib/data-models'
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { caseId: string } }
+  { params }: { params: Promise<{ caseId: string }> }
 ) {
   try {
-    const { caseId } = params
+    const { caseId } = await params
 
     // Find the case in sample cases
     const caseData = sampleCases.find(c => c.id === caseId)

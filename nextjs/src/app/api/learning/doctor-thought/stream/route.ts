@@ -57,7 +57,6 @@ Be brief and professional.`
       model: openai('gpt-4o-mini'),
       system: systemPrompt,
       prompt: `Generate a real-time doctor's thought process.`,
-      maxTokens: 80, // Reduced from 100
       temperature: 0.7,
     })
 

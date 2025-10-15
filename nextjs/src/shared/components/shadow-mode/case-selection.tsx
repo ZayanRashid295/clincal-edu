@@ -113,13 +113,13 @@ export default function CaseSelection({
   };
 
   const containerClass = isFullScreen
-    ? "min-h-screen bg-background p-6"
-    : "p-6";
+    ? "h-screen bg-background p-6 overflow-hidden"
+    : "h-full p-6 overflow-hidden";
 
   if (isLoading) {
     return (
       <div className={containerClass}>
-        <div className="flex items-center justify-center h-64">
+        <div className="flex items-center justify-center h-full">
           <div className="text-center">
             <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4" />
             <p className="text-muted-foreground">Loading medical cases...</p>
@@ -132,7 +132,7 @@ export default function CaseSelection({
   if (error) {
     return (
       <div className={containerClass}>
-        <div className="flex items-center justify-center h-64">
+        <div className="flex items-center justify-center h-full">
           <div className="text-center">
             <AlertCircle className="h-8 w-8 text-destructive mx-auto mb-4" />
             <p className="text-destructive mb-2">Error loading cases</p>
@@ -148,7 +148,7 @@ export default function CaseSelection({
 
   return (
     <div className={containerClass}>
-      <div className="max-w-7xl mx-auto space-y-6">
+      <div className="max-w-7xl mx-auto space-y-6 h-full overflow-y-auto">
         {/* Header */}
         <div className="text-center space-y-4">
           {onBack && (

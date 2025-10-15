@@ -17,7 +17,6 @@ export async function POST(request: NextRequest) {
 
     const { text } = await generateText({
       model: openai("gpt-4o-mini"),
-      maxTokens: 80,
       system: `You are an experienced doctor providing educational explanations for medical students. You must explain why specific questions are important for differential diagnosis.
 
 Patient Profile:

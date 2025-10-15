@@ -17,6 +17,7 @@ import CaseSelection from "./case-selection";
 import { EnhancedLearningInterface } from "@/components/enhanced-learning-interface";
 import { useAuth } from "@/shared/contexts/auth-context";
 import { useShadowModeState } from "@/shared/hooks/useShadowModeState";
+import CaseCompletionPopup from "./case-completion-popup";
 
 interface ShadowModeContentProps {
   isFullScreen?: boolean;
@@ -30,6 +31,22 @@ export default function ShadowModeContent({
   const { isAuthenticated, user } = useAuth();
   
   // Use custom hook for persistent state management
+  const shadowModeState = useShadowModeState();
+  
+  // Check if the hook is properly initialized
+  if (!shadowModeState) {
+    return (
+      <div className={containerClass}>
+        <div className="flex items-center justify-center h-64">
+          <div className="text-center">
+            <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4" />
+            <p className="text-muted-foreground">Initializing shadow mode...</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const {
     viewMode,
     selectedCase,
@@ -38,12 +55,19 @@ export default function ShadowModeContent({
     setSelectedCase,
     setCurrentSession,
     clearState: clearShadowModeState,
-  } = useShadowModeState();
+    hasIncompleteCase,
+    getIncompleteCase,
+    setInitializationFlag,
+  } = shadowModeState;
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isGeneratingCase, setIsGeneratingCase] = useState(false);
   const [nurseReportData, setNurseReportData] = useState<any>(null);
   const [isGeneratingNurseReport, setIsGeneratingNurseReport] = useState(false);
+  
+  // Popup state for incomplete case handling
+  const [showIncompleteCasePopup, setShowIncompleteCasePopup] = useState(false);
+  const [incompleteCaseData, setIncompleteCaseData] = useState<{ case: MedicalCase | null; session: LearningSession | null }>({ case: null, session: null });
   
   // Case loading state
   const [allCases, setAllCases] = useState<MedicalCase[]>([]);
@@ -123,6 +147,26 @@ export default function ShadowModeContent({
 
   const handleSessionUpdate = (session: LearningSession) => {
     setCurrentSession(session);
+  };
+
+  // Handle continuing with previous incomplete case
+  const handleContinuePreviousCase = () => {
+    if (incompleteCaseData.case && incompleteCaseData.session) {
+      setSelectedCase(incompleteCaseData.case);
+      setCurrentSession(incompleteCaseData.session);
+      setViewMode("learning");
+      // Set initialization flag to allow future auto-restoration
+      setInitializationFlag();
+    }
+    setShowIncompleteCasePopup(false);
+  };
+
+  // Handle starting a new case
+  const handleStartNewCase = () => {
+    // Clear any existing incomplete case data
+    clearShadowModeState();
+    setShowIncompleteCasePopup(false);
+    // Stay on landing page to allow user to select a new case
   };
 
   // Case generation handler
@@ -284,16 +328,56 @@ export default function ShadowModeContent({
     loadCases();
   }, [isAuthenticated, user]); // Depend on authentication state
 
+  // Check for incomplete cases on component mount
+  useEffect(() => {
+    const checkIncompleteCase = () => {
+      if (hasIncompleteCase()) {
+        const incompleteData = getIncompleteCase();
+        setIncompleteCaseData(incompleteData);
+        setShowIncompleteCasePopup(true);
+      }
+    };
+
+    // Check for incomplete cases when component mounts and we're on landing page
+    if (viewMode === "landing") {
+      checkIncompleteCase();
+    }
+  }, [viewMode, hasIncompleteCase, getIncompleteCase]);
+
+  // Debug logging to understand the state
+  useEffect(() => {
+    console.log("Shadow Mode State:", {
+      viewMode,
+      selectedCase: !!selectedCase,
+      currentSession: !!currentSession,
+      showIncompleteCasePopup,
+      hasIncompleteCase: hasIncompleteCase()
+    });
+  }, [viewMode, selectedCase, currentSession, showIncompleteCasePopup, hasIncompleteCase]);
+
+
   // Render learning interface if case is selected
   if (viewMode === "learning" && selectedCase && currentSession) {
     return (
-      <EnhancedLearningInterface
-        session={currentSession}
-        onSessionUpdate={handleSessionUpdate}
-        medicalCase={selectedCase}
-      />
+      <>
+        <EnhancedLearningInterface
+          session={currentSession}
+          onSessionUpdate={handleSessionUpdate}
+          medicalCase={selectedCase}
+        />
+        {/* Incomplete Case Popup */}
+        <CaseCompletionPopup
+          isOpen={showIncompleteCasePopup}
+          onClose={() => setShowIncompleteCasePopup(false)}
+          onContinueCase={handleContinuePreviousCase}
+          onStartNew={handleStartNewCase}
+          incompleteCase={incompleteCaseData.case}
+          incompleteSession={incompleteCaseData.session}
+        />
+      </>
     );
   }
+
 
   // Render landing page
   if (viewMode === "landing") {
@@ -351,6 +435,16 @@ export default function ShadowModeContent({
             </div>
           </div>
         </div>
+        
+        {/* Incomplete Case Popup */}
+        <CaseCompletionPopup
+          isOpen={showIncompleteCasePopup}
+          onClose={() => setShowIncompleteCasePopup(false)}
+          onContinueCase={handleContinuePreviousCase}
+          onStartNew={handleStartNewCase}
+          incompleteCase={incompleteCaseData.case}
+          incompleteSession={incompleteCaseData.session}
+        />
       </div>
     );
   }
@@ -613,14 +707,25 @@ export default function ShadowModeContent({
   // Render case selection
   if (viewMode === "selection") {
     return (
-      <CaseSelection
-        onCaseSelect={handleCaseSelect}
-        isFullScreen={isFullScreen}
-        cases={allCases}
-        isLoading={casesLoading}
-        error={casesError}
-        onBack={() => setViewMode("landing")}
-      />
+      <>
+        <CaseSelection
+          onCaseSelect={handleCaseSelect}
+          isFullScreen={isFullScreen}
+          cases={allCases}
+          isLoading={casesLoading}
+          error={casesError}
+          onBack={() => setViewMode("landing")}
+        />
+        {/* Incomplete Case Popup */}
+        <CaseCompletionPopup
+          isOpen={showIncompleteCasePopup}
+          onClose={() => setShowIncompleteCasePopup(false)}
+          onContinueCase={handleContinuePreviousCase}
+          onStartNew={handleStartNewCase}
+          incompleteCase={incompleteCaseData.case}
+          incompleteSession={incompleteCaseData.session}
+        />
+      </>
     );
   }
 
@@ -656,22 +761,71 @@ export default function ShadowModeContent({
     );
   }
 
-  // This should not be reached in normal operation
-  // If we get here, it means there's an issue with the component state
+  // Default fallback - return to landing page
   return (
     <div className={containerClass}>
-      <div className="flex items-center justify-center h-64">
-        <div className="text-center">
-          <AlertCircle className="h-8 w-8 text-destructive mx-auto mb-4" />
-          <p className="text-destructive mb-2">Unexpected state</p>
-          <p className="text-sm text-muted-foreground mb-4">
-            The component is in an unexpected state. Please refresh the page.
+      <div className={maxWidthClass}>
+        {/* Header */}
+        <div className="text-center space-y-4">
+          <h1 className="text-4xl font-bold text-foreground">
+            Shadow Mode Learning
+          </h1>
+          <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
+            Practice medical interviews with AI-powered patients. Choose how you'd like to begin your learning journey.
           </p>
-          <Button onClick={handleBackToSelection} variant="outline">
-            Back to Case Selection
-          </Button>
+        </div>
+
+        {/* Options */}
+        <div className="grid md:grid-cols-2 gap-6 mt-8">
+          {/* Generate Custom Case */}
+          <div className="bg-gradient-to-br from-blue-50 to-indigo-100 rounded-xl p-8 border border-blue-200 hover:shadow-lg transition-shadow">
+            <div className="text-center space-y-4">
+              <div className="w-16 h-16 bg-blue-600 rounded-full flex items-center justify-center mx-auto">
+                <span className="text-2xl">🎯</span>
+              </div>
+              <h3 className="text-xl font-semibold text-gray-900">Generate Custom Case</h3>
+              <p className="text-gray-600">
+                Create a personalized medical case tailored to your learning needs and specialty focus.
+              </p>
+              <button
+                onClick={() => setViewMode("generate")}
+                className="w-full bg-blue-600 text-white py-3 px-6 rounded-lg hover:bg-blue-700 transition-colors font-medium"
+              >
+                Generate Case
+              </button>
+            </div>
+          </div>
+
+          {/* Select Existing Case */}
+          <div className="bg-gradient-to-br from-green-50 to-emerald-100 rounded-xl p-8 border border-green-200 hover:shadow-lg transition-shadow">
+            <div className="text-center space-y-4">
+              <div className="w-16 h-16 bg-green-600 rounded-full flex items-center justify-center mx-auto">
+                <span className="text-2xl">📚</span>
+              </div>
+              <h3 className="text-xl font-semibold text-gray-900">Select Existing Case</h3>
+              <p className="text-gray-600">
+                Choose from our curated collection of medical cases across different specialties and difficulty levels.
+              </p>
+              <button
+                onClick={() => setViewMode("selection")}
+                className="w-full bg-green-600 text-white py-3 px-6 rounded-lg hover:bg-green-700 transition-colors font-medium"
+              >
+                Browse Cases
+              </button>
+            </div>
+          </div>
         </div>
       </div>
+      
+      {/* Incomplete Case Popup */}
+      <CaseCompletionPopup
+        isOpen={showIncompleteCasePopup}
+        onClose={() => setShowIncompleteCasePopup(false)}
+        onContinueCase={handleContinuePreviousCase}
+        onStartNew={handleStartNewCase}
+        incompleteCase={incompleteCaseData.case}
+        incompleteSession={incompleteCaseData.session}
+      />
     </div>
   );
 }

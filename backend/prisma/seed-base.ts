@@ -338,15 +338,15 @@ export async function seedBase(prisma: PrismaClient) {
         userId: user.id,
         language: "en",
         timezone: "UTC",
-        notifications: {
+        notifications: JSON.stringify({
           email: true,
           push: true,
           sms: false,
-        },
-        privacySettings: {
+        }),
+        privacySettings: JSON.stringify({
           shareLocation: true,
           sharePhone: false,
-        },
+        }),
       },
     });
   }
@@ -388,8 +388,10 @@ export async function seedBase(prisma: PrismaClient) {
 
   // Create wallets
   console.log("💰 Creating wallets...");
-  await prisma.wallet.create({
-    data: {
+  await prisma.wallet.upsert({
+    where: { userId: passenger1.id },
+    update: {},
+    create: {
       userId: passenger1.id,
       balance: 50.0,
       currency: "USD",
@@ -397,8 +399,10 @@ export async function seedBase(prisma: PrismaClient) {
     },
   });
 
-  await prisma.wallet.create({
-    data: {
+  await prisma.wallet.upsert({
+    where: { userId: passenger2.id },
+    update: {},
+    create: {
       userId: passenger2.id,
       balance: 25.0,
       currency: "USD",
@@ -406,8 +410,10 @@ export async function seedBase(prisma: PrismaClient) {
     },
   });
 
-  await prisma.wallet.create({
-    data: {
+  await prisma.wallet.upsert({
+    where: { userId: driver1.id },
+    update: {},
+    create: {
       userId: driver1.id,
       balance: 150.0,
       currency: "USD",
@@ -415,8 +421,10 @@ export async function seedBase(prisma: PrismaClient) {
     },
   });
 
-  await prisma.wallet.create({
-    data: {
+  await prisma.wallet.upsert({
+    where: { userId: driver2.id },
+    update: {},
+    create: {
       userId: driver2.id,
       balance: 200.0,
       currency: "USD",
@@ -434,12 +442,12 @@ export async function seedBase(prisma: PrismaClient) {
       providerId: "pm_1234567890",
       isDefault: true,
       isActive: true,
-      metadata: {
+      metadata: JSON.stringify({
         last4: "4242",
         brand: "visa",
         expMonth: 12,
         expYear: 2025,
-      },
+      }),
     },
   });
 
@@ -451,12 +459,12 @@ export async function seedBase(prisma: PrismaClient) {
       providerId: "pm_0987654321",
       isDefault: true,
       isActive: true,
-      metadata: {
+      metadata: JSON.stringify({
         last4: "5555",
         brand: "mastercard",
         expMonth: 8,
         expYear: 2026,
-      },
+      }),
     },
   });
 
@@ -550,12 +558,12 @@ export async function seedBase(prisma: PrismaClient) {
         emailEnabled: true,
         smsEnabled: false,
         pushEnabled: true,
-        preferences: {
+        preferences: JSON.stringify({
           rideUpdates: true,
           promotions: true,
           security: true,
           marketing: false,
-        },
+        }),
       },
     });
   }

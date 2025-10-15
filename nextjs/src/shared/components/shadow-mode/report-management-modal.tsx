@@ -38,6 +38,7 @@ interface ReportManagementModalProps {
   medicalReport: any;
   isGeneratingReport: boolean;
   patientInfo: any;
+  caseId?: string;
 }
 
 const reportTypeIcons: { [key: string]: React.ReactNode } = {
@@ -63,6 +64,7 @@ export const ReportManagementModal: React.FC<ReportManagementModalProps> = ({
   medicalReport,
   isGeneratingReport,
   patientInfo,
+  caseId,
 }) => {
   const [reports, setReports] = useState<Report[]>([]);
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
@@ -71,8 +73,9 @@ export const ReportManagementModal: React.FC<ReportManagementModalProps> = ({
 
   // Load reports from localStorage on component mount
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const savedReports = localStorage.getItem("shadowModeReports");
+    if (typeof window !== "undefined" && caseId) {
+      const storageKey = `shadowModeReports_${caseId}`;
+      const savedReports = localStorage.getItem(storageKey);
       if (savedReports) {
         try {
           const parsedReports = JSON.parse(savedReports);
@@ -80,16 +83,20 @@ export const ReportManagementModal: React.FC<ReportManagementModalProps> = ({
         } catch (error) {
           console.error("Error parsing saved reports:", error);
         }
+      } else {
+        // If no reports for this case, start with empty array
+        setReports([]);
       }
     }
-  }, []);
+  }, [caseId]);
 
   // Save reports to localStorage whenever reports change
   useEffect(() => {
-    if (typeof window !== "undefined" && reports.length > 0) {
-      localStorage.setItem("shadowModeReports", JSON.stringify(reports));
+    if (typeof window !== "undefined" && caseId) {
+      const storageKey = `shadowModeReports_${caseId}`;
+      localStorage.setItem(storageKey, JSON.stringify(reports));
     }
-  }, [reports]);
+  }, [reports, caseId]);
 
   // Add new report when medicalReport changes
   useEffect(() => {

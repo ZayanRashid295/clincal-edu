@@ -57,7 +57,22 @@ const AdaptiveLayout: React.FC<AdaptiveLayoutProps> = ({
   // Mobile and tablet always use vertical layout for better UX
   // Use default vertical layout during SSR to prevent hydration mismatch
   const isHorizontalLayout =
-    isClient && responsiveState.isDesktop && config.menuLayout === "horizontal";
+    isClient && 
+    responsiveState.isDesktop && 
+    config.menuLayout === "horizontal";
+
+  // Debug logging for layout decisions
+  useEffect(() => {
+    if (isClient) {
+      console.log('Layout Debug:', {
+        isClient,
+        isDesktop: responsiveState.isDesktop,
+        menuLayout: config.menuLayout,
+        isHorizontalLayout,
+        screenWidth: responsiveState.screenWidth
+      });
+    }
+  }, [isClient, responsiveState.isDesktop, config.menuLayout, isHorizontalLayout, responsiveState.screenWidth]);
 
   // Handle mobile menu toggle
   const handleMobileMenuToggle = () => {

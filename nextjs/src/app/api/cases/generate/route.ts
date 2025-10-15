@@ -183,9 +183,9 @@ Generate a comprehensive medical case that is educationally valuable and clinica
 
   } catch (error) {
     console.error("❌ [CASE GENERATION API] Error generating case:")
-    console.error("- Error Type:", error?.constructor?.name)
-    console.error("- Error Message:", error?.message)
-    console.error("- Error Stack:", error?.stack)
+    console.error("- Error Type:", error instanceof Error ? error.constructor.name : typeof error)
+    console.error("- Error Message:", error instanceof Error ? error.message : "Unknown error")
+    console.error("- Error Stack:", error instanceof Error ? error.stack : "No stack trace")
     
     return NextResponse.json(
       { 

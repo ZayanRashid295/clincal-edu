@@ -1,0 +1,611 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["prismaSchemaFolder"]
+  binaryTargets   = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider     = "mysql"
+  url          = env("DATABASE_URL")
+  relationMode = "prisma"
+}
+
+model User {
+  id                      String                  @id @default(cuid())
+  email                   String                  @unique
+  password                String
+  phone                   String?                 @unique
+  firstName               String
+  lastName                String
+  avatar                  String?
+  isActive                Boolean                 @default(true)
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
+  userSettings            UserSettings?
+  permissions             UserPermission[]
+  roles                   UserRole[]
+  chatParticipants        ChatParticipant[]       @relation("ChatParticipant")
+  chatMessages            ChatMessage[]           @relation("ChatMessageSender")
+  chatMessageReactions    ChatMessageReaction[]   @relation("ChatMessageReaction")
+  chatReadStatus          ChatReadStatus[]        @relation("ChatReadStatus")
+  payments                Payment[]               @relation("UserPayments")
+  paymentMethods          PaymentMethod[]         @relation("UserPaymentMethods")
+  promoCodeUsages         PromoCodeUsage[]        @relation("PromoCodeUsage")
+  wallet                  Wallet?
+  notifications           Notification[]          @relation("UserNotifications")
+  notificationPreferences NotificationPreference?
+  learningSessions        LearningSession[]
+  learningProgress        LearningProgress?
+  learningFeedback        LearningFeedback[]
+
+  @@map("users")
+}
+
+model UserSettings {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  language        String   @default("en")
+  timezone        String   @default("UTC")
+  notifications   String   @db.LongText
+  privacySettings String   @db.LongText
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  name        String           @unique
+  description String?
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  users       UserRole[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  name        String           @unique
+  description String?
+  resource    String
+  action      String
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  users       UserPermission[]
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  id     String @id @default(cuid())
+  userId String
+  roleId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+model UserPermission {
+  id           String     @id @default(cuid())
+  userId       String
+  permissionId String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, permissionId])
+  @@map("user_permissions")
+}
+
+model RolePermission {
+  id           String     @id @default(cuid())
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  resource   String
+  resourceId String?
+  details    String?  @db.LongText
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@map("audit_logs")
+}
+
+model SystemSettings {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  type      String   @default("string")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+}
+
+model ChatRoom {
+  id           String            @id @default(cuid())
+  name         String?
+  type         ChatType          @default(DIRECT)
+  isActive     Boolean           @default(true)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  participants ChatParticipant[]
+  messages     ChatMessage[]
+  readStatus   ChatReadStatus[]
+
+  @@map("chat_rooms")
+}
+
+model ChatParticipant {
+  id         String    @id @default(cuid())
+  chatRoomId String
+  userId     String
+  role       ChatRole  @default(MEMBER)
+  joinedAt   DateTime  @default(now())
+  leftAt     DateTime?
+  chatRoom   ChatRoom  @relation(fields: [chatRoomId], references: [id], onDelete: Cascade)
+  user       User      @relation("ChatParticipant", fields: [userId], references: [id])
+
+  @@unique([chatRoomId, userId])
+  @@map("chat_participants")
+}
+
+model ChatMessage {
+  id         String                @id @default(cuid())
+  chatRoomId String
+  senderId   String
+  content    String
+  type       MessageType           @default(TEXT)
+  metadata   String?               @db.LongText
+  isEdited   Boolean               @default(false)
+  editedAt   DateTime?
+  isDeleted  Boolean               @default(false)
+  deletedAt  DateTime?
+  createdAt  DateTime              @default(now())
+  chatRoom   ChatRoom              @relation(fields: [chatRoomId], references: [id], onDelete: Cascade)
+  sender     User                  @relation("ChatMessageSender", fields: [senderId], references: [id])
+  reactions  ChatMessageReaction[]
+
+  @@map("chat_messages")
+}
+
+model ChatMessageReaction {
+  id        String      @id @default(cuid())
+  messageId String
+  userId    String
+  emoji     String
+  createdAt DateTime    @default(now())
+  message   ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User        @relation("ChatMessageReaction", fields: [userId], references: [id])
+
+  @@unique([messageId, userId, emoji])
+  @@map("chat_message_reactions")
+}
+
+model ChatReadStatus {
+  id                String   @id @default(cuid())
+  chatRoomId        String
+  userId            String
+  lastReadMessageId String?
+  lastReadAt        DateTime @default(now())
+  chatRoom          ChatRoom @relation(fields: [chatRoomId], references: [id], onDelete: Cascade)
+  user              User     @relation("ChatReadStatus", fields: [userId], references: [id])
+
+  @@unique([chatRoomId, userId])
+  @@map("chat_read_status")
+}
+
+model LearningCase {
+  id                String            @id @default(cuid())
+  title             String
+  description       String
+  difficulty        String
+  disease           String
+  diseaseName       String
+  specialty         String
+  isRare            Boolean           @default(false)
+  symptoms          String            @db.LongText
+  history           String            @db.LongText
+  labs              String            @db.LongText
+  expectedQuestions String            @db.LongText
+  patientProfile    String            @db.LongText
+  vitalSigns        String?           @db.LongText
+  physicalExam      String?           @db.LongText
+  isActive          Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  sessions          LearningSession[]
+
+  @@map("learning_cases")
+}
+
+model LearningSession {
+  id             String                 @id @default(cuid())
+  userId         String
+  caseId         String
+  conversation   String                 @db.LongText
+  soapNote       String?                @db.LongText
+  isComplete     Boolean                @default(false)
+  duration       Int?
+  questionsAsked Int                    @default(0)
+  keyFindings    Int                    @default(0)
+  score          Float?
+  feedback       String?
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  case           LearningCase           @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  user           User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversations  LearningConversation[]
+  feedbacks      LearningFeedback[]
+
+  @@map("learning_sessions")
+}
+
+model LearningConversation {
+  id             String          @id @default(cuid())
+  sessionId      String
+  role           String
+  content        String
+  explanation    String?
+  timestamp      DateTime        @default(now())
+  isIntervention Boolean         @default(false)
+  relevanceScore Float?
+  session        LearningSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@map("learning_conversations")
+}
+
+model LearningProgress {
+  id                String    @id @default(cuid())
+  userId            String    @unique
+  totalSessions     Int       @default(0)
+  completedSessions Int       @default(0)
+  totalDuration     Int       @default(0)
+  averageScore      Float?
+  specialties       String    @db.LongText
+  difficultyLevel   String    @db.LongText
+  lastSessionAt     DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("learning_progress")
+}
+
+model LearningFeedback {
+  id          String          @id @default(cuid())
+  sessionId   String
+  userId      String
+  feedback    String
+  rating      Int
+  suggestions String?
+  createdAt   DateTime        @default(now())
+  session     LearningSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("learning_feedback")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  data      String?          @db.LongText
+  isRead    Boolean          @default(false)
+  isSent    Boolean          @default(false)
+  sentAt    DateTime?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+  user      User             @relation("UserNotifications", fields: [userId], references: [id])
+
+  @@map("notifications")
+}
+
+model NotificationTemplate {
+  id        String           @id @default(cuid())
+  name      String           @unique
+  type      NotificationType
+  title     String
+  message   String
+  isActive  Boolean          @default(true)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@map("notification_templates")
+}
+
+model NotificationPreference {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  emailEnabled Boolean  @default(true)
+  smsEnabled   Boolean  @default(false)
+  pushEnabled  Boolean  @default(true)
+  preferences  String   @db.LongText
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id])
+
+  @@map("notification_preferences")
+}
+
+model NotificationQueue {
+  id          String              @id @default(cuid())
+  userId      String
+  type        NotificationType
+  title       String
+  message     String
+  data        String?             @db.LongText
+  channel     NotificationChannel
+  status      QueueStatus         @default(PENDING)
+  priority    Int                 @default(0)
+  attempts    Int                 @default(0)
+  maxAttempts Int                 @default(3)
+  scheduledAt DateTime?
+  processedAt DateTime?
+  failedAt    DateTime?
+  error       String?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@map("notification_queue")
+}
+
+model NotificationLog {
+  id             String              @id @default(cuid())
+  notificationId String?
+  userId         String
+  type           NotificationType
+  channel        NotificationChannel
+  status         DeliveryStatus
+  provider       String?
+  providerId     String?
+  error          String?
+  sentAt         DateTime?
+  deliveredAt    DateTime?
+  readAt         DateTime?
+  createdAt      DateTime            @default(now())
+
+  @@map("notification_logs")
+}
+
+model Payment {
+  id                String             @id @default(cuid())
+  userId            String
+  amount            Decimal            @db.Decimal(10, 2)
+  currency          String             @default("USD")
+  status            PaymentStatus      @default(PENDING)
+  method            PaymentMethodType
+  transactionId     String?            @unique
+  gateway           PaymentGateway
+  gatewayData       String?            @db.LongText
+  description       String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  user              User               @relation("UserPayments", fields: [userId], references: [id])
+  refunds           Refund[]
+  walletTransaction WalletTransaction?
+  promoCodeUsages   PromoCodeUsage[]   @relation("PromoCodePayment")
+
+  @@map("payments")
+}
+
+model Refund {
+  id              String       @id @default(cuid())
+  paymentId       String
+  amount          Decimal      @db.Decimal(10, 2)
+  reason          String
+  status          RefundStatus @default(PENDING)
+  gatewayRefundId String?
+  processedAt     DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  payment         Payment      @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@map("refunds")
+}
+
+model Wallet {
+  id           String              @id @default(cuid())
+  userId       String              @unique
+  balance      Decimal             @default(0.00) @db.Decimal(10, 2)
+  currency     String              @default("USD")
+  isActive     Boolean             @default(true)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  user         User                @relation(fields: [userId], references: [id])
+  transactions WalletTransaction[]
+
+  @@map("wallets")
+}
+
+model WalletTransaction {
+  id          String                @id @default(cuid())
+  walletId    String
+  paymentId   String?               @unique
+  type        WalletTransactionType
+  amount      Decimal               @db.Decimal(10, 2)
+  balance     Decimal               @db.Decimal(10, 2)
+  description String?
+  reference   String?
+  createdAt   DateTime              @default(now())
+  wallet      Wallet                @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  payment     Payment?              @relation(fields: [paymentId], references: [id])
+
+  @@map("wallet_transactions")
+}
+
+model PaymentMethod {
+  id         String            @id @default(cuid())
+  userId     String
+  type       PaymentMethodType
+  provider   String
+  providerId String
+  isDefault  Boolean           @default(false)
+  isActive   Boolean           @default(true)
+  metadata   String?           @db.LongText
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  user       User              @relation("UserPaymentMethods", fields: [userId], references: [id])
+
+  @@map("payment_methods")
+}
+
+model PromoCode {
+  id          String           @id @default(cuid())
+  code        String           @unique
+  description String?
+  type        PromoType
+  value       Decimal          @db.Decimal(10, 2)
+  minAmount   Decimal?         @db.Decimal(10, 2)
+  maxDiscount Decimal?         @db.Decimal(10, 2)
+  usageLimit  Int?
+  usedCount   Int              @default(0)
+  isActive    Boolean          @default(true)
+  validFrom   DateTime
+  validUntil  DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  usages      PromoCodeUsage[]
+
+  @@map("promo_codes")
+}
+
+model PromoCodeUsage {
+  id          String    @id @default(cuid())
+  promoCodeId String
+  userId      String
+  paymentId   String
+  discount    Decimal   @db.Decimal(10, 2)
+  createdAt   DateTime  @default(now())
+  promoCode   PromoCode @relation(fields: [promoCodeId], references: [id])
+  user        User      @relation("PromoCodeUsage", fields: [userId], references: [id])
+  payment     Payment   @relation("PromoCodePayment", fields: [paymentId], references: [id])
+
+  @@unique([promoCodeId, userId, paymentId])
+  @@map("promo_code_usages")
+}
+
+enum ChatType {
+  DIRECT
+  GROUP
+  SUPPORT
+  RIDE
+}
+
+enum ChatRole {
+  ADMIN
+  MODERATOR
+  MEMBER
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  FILE
+  LOCATION
+  SYSTEM
+}
+
+enum NotificationType {
+  RIDE_REQUEST
+  RIDE_ACCEPTED
+  RIDE_CANCELLED
+  RIDE_COMPLETED
+  PAYMENT_SUCCESS
+  PAYMENT_FAILED
+  PROMO_CODE
+  SECURITY_ALERT
+  SYSTEM_UPDATE
+  GENERAL
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+  PUSH
+  IN_APP
+}
+
+enum QueueStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum DeliveryStatus {
+  PENDING
+  SENT
+  DELIVERED
+  FAILED
+  BOUNCED
+  COMPLAINED
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentMethodType {
+  CARD
+  WALLET
+  CASH
+  BANK_TRANSFER
+}
+
+enum PaymentGateway {
+  STRIPE
+  PAYPAL
+  RAZORPAY
+  SQUARE
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum WalletTransactionType {
+  CREDIT
+  DEBIT
+  REFUND
+  BONUS
+  PENALTY
+}
+
+enum PromoType {
+  PERCENTAGE
+  FIXED_AMOUNT
+  FREE_RIDE
+}

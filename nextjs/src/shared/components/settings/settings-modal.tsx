@@ -96,6 +96,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   };
 
   const onMenuLayoutChange = (menuLayout: "vertical" | "horizontal") => {
+    // Simply update the menu layout setting
     setMenuLayout(menuLayout);
   };
 

@@ -29,7 +29,6 @@ IMPORTANT: Use this medical report information to inform your next question. The
 
     const { text } = await generateText({
       model: openai("gpt-4o-mini"),
-      maxTokens: 100,
       system: `You are an experienced doctor conducting a patient interview for educational purposes. You do NOT know the patient's diagnosis - you must investigate and deduce it through questioning.
 
 Patient Profile:
