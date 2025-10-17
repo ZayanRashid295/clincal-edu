@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { streamText } from 'ai'
 import { openai } from '@ai-sdk/openai'
+import { contextManager } from '@/lib/context-manager'
+import { completeContextService } from '@/lib/complete-context-service'
 
 export async function POST(request: NextRequest) {
   try {
     console.log('🔍 [DOCTOR THOUGHT STREAM API] Starting streaming doctor thought generation...')
-    const { context, conversation, currentCase, patientInfo, instruction, medicalReport } = await request.json()
+    const { context, conversation, currentCase, patientInfo, instruction, medicalReport, patientId } = await request.json()
+    
+    // Generate patientId if not provided
+    const effectivePatientId = patientId || currentCase?.id || `patient-${Date.now()}`
     
     // Optimize: Only use recent context (last 2 exchanges)
     const recentConversation = conversation?.slice(-4) || []
@@ -14,13 +19,36 @@ export async function POST(request: NextRequest) {
     console.log('📋 [DOCTOR THOUGHT STREAM API] Optimized request data:', { 
       conversationLength: recentConversation.length, 
       currentCase: currentCase?.chiefComplaint,
-      patientInfo: `${patientInfo?.age}/${patientInfo?.gender}`
+      patientInfo: `${patientInfo?.age}/${patientInfo?.gender}`,
+      patientId: effectivePatientId,
+      hasPatientId: !!effectivePatientId
     })
 
     // Ensure API key is available
-    const apiKey = process.env.OPENAI_API_KEY || "REMOVEDproj-4NvlKCZS8iKlqZ9QCeiG4d84oNYLGgBku9Ay4c40BEgOIEVz-fxVqyXd2rif4Czzw2aOtFtJjWT3BlbkFJ8KP-8CXFMk1NyWYGcZWJWwvHzkwl_EQX9T17GDv4EMD487Pa_eS1tt3UC_geDc8Knwg3LAFiwA"
-    process.env.OPENAI_API_KEY = apiKey
+    const apiKey = process.env.OPENAI_API_KEY
+    if (!apiKey) {
+      return NextResponse.json({ error: "OpenAI API key not configured. Please set OPENAI_API_KEY in your .env.local file" }, { status: 500 })
+    }
 
+    // Get complete context for doctor thoughts
+    const llmContext = completeContextService.getDoctorThoughtContext(
+      effectivePatientId,
+      patientInfo?.name || 'Patient',
+      currentCase,
+      conversation
+    )
+    
+    // Log context information
+    completeContextService.logContextInfo(llmContext.contextData, 'DOCTOR THOUGHT STREAM API')
+    
+    console.log('📋 [DOCTOR THOUGHT STREAM API] Complete context data:', {
+      patientId: effectivePatientId,
+      existingReportsCount: llmContext.contextData.existingReports.length,
+      availableTestTypes: llmContext.contextData.availableTestTypes,
+      currentSymptoms: llmContext.contextData.currentSymptoms,
+      hasClinicalHistory: !!llmContext.contextData.clinicalHistory
+    })
+    
     // Include medical report context if available
     const reportContext = medicalReport ? `
 MEDICAL REPORT CONTEXT:
@@ -32,22 +60,13 @@ MEDICAL REPORT CONTEXT:
 IMPORTANT: Consider this medical report information in your clinical reasoning.
 ` : ''
 
-    // Optimized lightweight prompt
-    const systemPrompt = `You are a medical doctor. Generate a brief clinical thought (1-2 sentences) showing your reasoning.
-
-Case: ${currentCase?.chiefComplaint || 'General consultation'}
-Patient: ${patientInfo?.age || 'Unknown'} year old ${patientInfo?.gender || 'patient'}
-Recent exchange:
-${conversationText}
+    // Use the complete context service system prompt
+    const systemPrompt = `${llmContext.systemPrompt}
 
 ${reportContext}
 
-Generate a concise thought showing:
-1. What you're observing
-2. What you're considering next
-3. Any clinical insights
-
-Be brief and professional.`
+Recent exchange:
+${conversationText}`
 
     // Add timeout handling
     const controller = new AbortController()
@@ -56,7 +75,7 @@ Be brief and professional.`
     const result = await streamText({
       model: openai('gpt-4o-mini'),
       system: systemPrompt,
-      prompt: `Generate a real-time doctor's thought process.`,
+      prompt: llmContext.userPrompt,
       temperature: 0.7,
     })
 

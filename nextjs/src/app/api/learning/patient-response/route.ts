@@ -1,18 +1,40 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { generateText } from 'ai'
 import { openai } from '@ai-sdk/openai'
+import { contextManager } from '@/lib/context-manager'
 
 export async function POST(request: NextRequest) {
   try {
     console.log('🔍 [PATIENT RESPONSE API] Starting patient response generation...')
-    const { question, context, instruction } = await request.json()
-    console.log('📋 [PATIENT RESPONSE API] Request data:', { question, context, instruction })
+    const { question, context, instruction, patientId, currentCase } = await request.json()
+    
+    // Generate patientId if not provided
+    const effectivePatientId = patientId || currentCase?.id || `patient-${Date.now()}`
+    
+    console.log('📋 [PATIENT RESPONSE API] Request data:', { 
+      question, 
+      context, 
+      instruction, 
+      patientId: effectivePatientId,
+      hasPatientId: !!effectivePatientId
+    })
 
     // Ensure API key is available
-    const apiKey = process.env.OPENAI_API_KEY || "REMOVEDproj-4NvlKCZS8iKlqZ9QCeiG4d84oNYLGgBku9Ay4c40BEgOIEVz-fxVqyXd2rif4Czzw2aOtFtJjWT3BlbkFJ8KP-8CXFMk1NyWYGcZWJWwvHzkwl_EQX9T17GDv4EMD487Pa_eS1tt3UC_geDc8Knwg3LAFiwA"
-    process.env.OPENAI_API_KEY = apiKey
+    const apiKey = process.env.OPENAI_API_KEY
+    if (!apiKey) {
+      return NextResponse.json({ error: "OpenAI API key not configured. Please set OPENAI_API_KEY in your .env.local file" }, { status: 500 })
+    }
 
     const { disease, symptoms, patientProfile } = context
+    
+    // Get patient context with existing reports
+    const patientContext = contextManager.getPatientResponseContext(effectivePatientId)
+    
+    console.log('📋 [PATIENT RESPONSE API] Context data:', {
+      patientId: effectivePatientId,
+      hasPatientContext: !!patientContext,
+      contextLength: patientContext.length
+    })
 
     const { text } = await generateText({
       model: openai("gpt-4o-mini"),
@@ -26,6 +48,8 @@ Your profile:
 - Occupation: ${patientProfile.occupation}
 - Current symptoms: ${symptoms.join(", ")}
 
+${patientContext}
+
 IMPORTANT PATIENT AGENT RULES:
 1. You have FULL KNOWLEDGE of your disease: ${disease}
 2. You know ALL your symptoms, medical history, and lab results
@@ -36,6 +60,7 @@ IMPORTANT PATIENT AGENT RULES:
 7. Share relevant medical history when asked
 8. If asked about something unrelated to your condition, gently redirect to your symptoms
 9. NEVER reveal the exact diagnosis name unless specifically asked in a way a patient would know it
+10. You are aware of any test results that have been performed and can reference them naturally
 
 Respond to the doctor's questions naturally and realistically. Keep responses under 2 sentences.`,
       prompt: `The doctor asks: "${question}"

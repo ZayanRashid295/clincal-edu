@@ -46,6 +46,13 @@ export default function CaseSelection({
   error,
   onBack,
 }: CaseSelectionProps) {
+  // Hydration guard to prevent SSR/client mismatches
+  const [isHydrated, setIsHydrated] = useState(false);
+  
+  useEffect(() => {
+    setIsHydrated(true);
+  }, []);
+  
   // Using props from parent instead of global context
   const [filteredCases, setFilteredCases] = useState<MedicalCase[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
@@ -112,9 +119,21 @@ export default function CaseSelection({
     }
   };
 
-  const containerClass = isFullScreen
-    ? "h-screen bg-background p-6 overflow-hidden"
-    : "h-full p-6 overflow-hidden";
+  const containerClass = "h-full p-6 overflow-hidden";
+
+  // Show loading state during hydration to prevent mismatches
+  if (!isHydrated) {
+    return (
+      <div className={containerClass}>
+        <div className="flex items-center justify-center h-full">
+          <div className="text-center">
+            <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4" />
+            <p className="text-muted-foreground">Loading...</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (
@@ -151,16 +170,16 @@ export default function CaseSelection({
       <div className="max-w-7xl mx-auto space-y-6 h-full overflow-y-auto">
         {/* Header */}
         <div className="text-center space-y-4">
-          {onBack && (
-            <div className="flex justify-start mb-4">
+          <div className="flex justify-start mb-4">
+            {onBack && (
               <button
                 onClick={onBack}
                 className="text-blue-600 hover:text-blue-700 font-medium flex items-center gap-2"
               >
                 ← Back to Options
               </button>
-            </div>
-          )}
+            )}
+          </div>
           <h1 className="text-4xl font-bold text-foreground">
             Shadow Mode Learning
           </h1>

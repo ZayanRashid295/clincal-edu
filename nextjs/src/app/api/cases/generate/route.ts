@@ -21,8 +21,10 @@ export async function POST(request: NextRequest) {
     if (useLLM) {
       console.log("🤖 [CASE GENERATION API] Using LLM for case generation...")
       // Set up OpenAI API key
-      const apiKey = "REMOVEDproj-4NvlKCZS8iKlqZ9QCeiG4d84oNYLGgBku9Ay4c40BEgOIEVz-fxVqyXd2rif4Czzw2aOtFtJjWT3BlbkFJ8KP-8CXFMk1NyWYGcZWJWwvHzkwl_EQX9T17GDv4EMD487Pa_eS1tt3UC_geDc8Knwg3LAFiwA"
-      process.env.OPENAI_API_KEY = apiKey
+      const apiKey = process.env.OPENAI_API_KEY
+      if (!apiKey) {
+        return NextResponse.json({ error: "OpenAI API key not configured. Please set OPENAI_API_KEY in your .env.local file" }, { status: 500 })
+      }
 
       const { text } = await generateText({
         model: openai("gpt-4o"),

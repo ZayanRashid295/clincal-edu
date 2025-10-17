@@ -147,11 +147,12 @@ class LLMCaseGenerationService {
     patientProfile?: any
   ) {
     // Ensure API key is available
-    const apiKey = process.env.OPENAI_API_KEY || "REMOVEDproj-4NvlKCZS8iKlqZ9QCeiG4d84oNYLGgBku9Ay4c40BEgOIEVz-fxVqyXd2rif4Czzw2aOtFtJjWT3BlbkFJ8KP-8CXFMk1NyWYGcZWJWwvHzkwl_EQX9T17GDv4EMD487Pa_eS1tt3UC_geDc8Knwg3LAFiwA"
+    const apiKey = process.env.OPENAI_API_KEY
+    if (!apiKey) {
+      throw new Error("OpenAI API key not configured. Please set OPENAI_API_KEY in your .env.local file")
+    }
+
     console.log("API Key check:", apiKey ? `Found (${apiKey.substring(0, 10)}...)` : "Not found")
-    
-    // Set the API key for this session
-    process.env.OPENAI_API_KEY = apiKey
 
     const { text } = await generateText({
       model: openai("gpt-4o"),

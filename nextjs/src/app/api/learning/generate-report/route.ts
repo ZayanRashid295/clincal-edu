@@ -1,129 +1,118 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { generateText } from 'ai'
 import { openai } from '@ai-sdk/openai'
+import { contextManager } from '@/lib/context-manager'
 
 export async function POST(request: NextRequest) {
   try {
     console.log('📋 [GENERATE REPORT API] Starting medical report generation...')
-    const { conversation, patient_info, requested_report_type } = await request.json()
+    const { 
+      conversation, 
+      patient_info, 
+      requested_report_type,
+      specific_test_name,
+      test_type,
+      doctor_thought_context,
+      conversation_summary,
+      case_context,
+      patientId
+    } = await request.json()
     
     console.log('📋 [GENERATE REPORT API] Request data:', { 
       conversationLength: conversation?.length || 0,
       patientName: patient_info?.name,
-      reportType: requested_report_type
+      reportType: requested_report_type,
+      specificTestName: specific_test_name,
+      testType: test_type,
+      hasCaseContext: !!case_context
     })
 
     // Ensure API key is available
-    const apiKey = process.env.OPENAI_API_KEY || "REMOVEDproj-4NvlKCZS8iKlqZ9QCeiG4d84oNYLGgBku9Ay4c40BEgOIEVz-fxVqyXd2rif4Czzw2aOtFtJjWT3BlbkFJ8KP-8CXFMk1NyWYGcZWJWwvHzkwl_EQX9T17GDv4EMD487Pa_eS1tt3UC_geDc8Knwg3LAFiwA"
-    process.env.OPENAI_API_KEY = apiKey
+    const apiKey = process.env.OPENAI_API_KEY
+    if (!apiKey) {
+      return NextResponse.json({ error: "OpenAI API key not configured. Please set OPENAI_API_KEY in your .env.local file" }, { status: 500 })
+    }
 
     // Format conversation for context
     const conversationText = conversation?.map((msg: any) => 
       `${msg.role}: ${msg.content}`
     ).join('\n') || 'No conversation available'
 
-    // Dynamic system prompt based on report type
-    const getReportTypePrompt = (reportType: string) => {
+    // Dynamic system prompt based on specific test name
+    const getReportTypePrompt = (reportType: string, specificTestName: string) => {
       const baseInfo = `
       Patient Information:
       - Name: ${patient_info?.name || 'Patient'}
       - Age: ${patient_info?.age || 'Unknown'}
       - Gender: ${patient_info?.gender || 'Unknown'}
-      - Medical History: ${patient_info?.medical_history || 'Not specified'}
+      - Medical History: ${patient_info?.medicalHistory || patient_info?.medical_history || 'Not specified'}
+      - Past Medical History: ${patient_info?.pastMedicalHistory || 'Not specified'}
+      - Family History: ${patient_info?.familyHistory || 'Not specified'}
+      - Social History: ${patient_info?.socialHistory || 'Not specified'}
+      - Medications: ${patient_info?.medications || 'Not specified'}
+      - Allergies: ${patient_info?.allergies || 'None known'}
+      - Chief Complaint: ${patient_info?.chiefComplaint || 'Not specified'}
+      - Present Illness: ${patient_info?.presentIllness || 'Not specified'}
+      - Symptoms: ${JSON.stringify(patient_info?.symptoms || [])}
       - Vitals: ${JSON.stringify(patient_info?.vitals || {})}
+      - Physical Exam: ${patient_info?.physicalExam || 'Not performed'}
 
       Conversation Context:
       ${conversationText}
+      
+      ${conversation_summary ? `Conversation Summary:\n${conversation_summary}` : ''}
+      
+      Doctor's Clinical Reasoning:
+      ${doctor_thought_context || 'Not available'}
+      
+      ${case_context ? `
+      Case Context:
+      - Current Symptoms: ${JSON.stringify(case_context.current_symptoms || [])}
+      - Chief Complaint: ${case_context.chief_complaint || 'Not specified'}
+      - Clinical Impression: ${case_context.clinical_impression || 'Not specified'}
+      - Differential Diagnosis: ${JSON.stringify(case_context.differential_diagnosis || [])}
+      - Urgency Level: ${case_context.urgency_level || 'Not specified'}
+      ` : ''}
+      
+      Specific Test Requested: ${specific_test_name || test_type || 'Not specified'}
       `;
 
-      switch (reportType.toLowerCase()) {
-        case 'radiology':
-          return `You are a radiologist generating a detailed radiology report. ${baseInfo}
-          
-          Generate a comprehensive radiology report with the following structure:
-          1. **Clinical History** - Brief clinical context and indication for imaging
-          2. **Technique** - Imaging modality and technical parameters
-          3. **Findings** - Detailed description of anatomical structures and any abnormalities
-          4. **Impression** - Radiological diagnosis and clinical correlation
-          5. **Recommendations** - Follow-up imaging or clinical correlation needed
+      // Generate test-specific report based on the exact test name
+      return `You are a professional medical report generator. 
+Generate highly realistic, test-specific reports that follow medical formatting.
+Do NOT provide general clinical recommendations unless explicitly part of the test.
+The report must simulate what would appear in a real medical report for the test type.
 
-          Use proper radiological terminology and describe findings in anatomical terms.
-          Include measurements, locations, and characteristics of any abnormalities.
-          Use markdown formatting with **bold** for important findings and *italics* for emphasis.`;
+${baseInfo}
 
-        case 'laboratory':
-          return `You are a clinical pathologist generating a laboratory report. ${baseInfo}
-          
-          Generate a comprehensive laboratory report with the following structure:
-          1. **Test Results** - Numerical values with reference ranges and flags
-          2. **Abnormal Values** - Highlighted abnormal results with clinical significance
-          3. **Interpretation** - Clinical interpretation of results
-          4. **Impression** - Laboratory diagnosis and clinical correlation
-          5. **Recommendations** - Follow-up testing or clinical actions
+Generate a medical report for: **${specificTestName || reportType}**
 
-          Include realistic lab values with appropriate units and reference ranges.
-          Flag abnormal values and provide clinical context.
-          Use markdown formatting with tables for organized data presentation.`;
+Follow this structure:
+- **Report Title** (e.g., "ELECTROCARDIOGRAM (ECG) REPORT")
+- **Patient Details** (name, age, gender, date)
+- **Examination Type**
+- **Technique** (if imaging)
+- **Findings**
+- **Impression / Interpretation**
+- **Remarks** (if applicable)
+- **Signature Section** (e.g., "— Generated by AI Diagnostic Module")
 
-        case 'cardiology':
-          return `You are a cardiologist generating a cardiovascular report. ${baseInfo}
-          
-          Generate a comprehensive cardiology report with the following structure:
-          1. **Clinical Presentation** - Cardiac symptoms and history
-          2. **ECG/Echo Findings** - Detailed cardiac assessment
-          3. **Cardiac Function** - Ejection fraction, rhythm, and hemodynamics
-          4. **Impression** - Cardiac diagnosis and risk stratification
-          5. **Recommendations** - Treatment plan and follow-up
+Ensure:
+- ECG reports contain wave interpretations (e.g., "Sinus tachycardia, ST depression in V4-V6")
+- MRI reports describe anatomical findings (e.g., "No evidence of acute infarct, mild periventricular ischemic changes")
+- Blood Test reports contain parameter tables (e.g., "Hemoglobin: 13.5 g/dL — Normal")
+- X-ray reports describe radiological findings (e.g., "No pneumothorax, mild cardiomegaly")
+- Ultrasound reports describe organ condition (e.g., "Liver mildly enlarged, homogeneous echotexture")
+- CT reports include technical details and diagnostic impressions.
+- PFT reports include spirometry values and lung volumes
+- Lab reports include specific values with reference ranges
 
-          Include specific cardiac measurements, rhythm analysis, and functional assessment.
-          Use proper cardiological terminology and risk stratification.
-          Use markdown formatting with **bold** for critical findings.`;
-
-        case 'pathology':
-          return `You are a pathologist generating a histopathology report. ${baseInfo}
-          
-          Generate a comprehensive pathology report with the following structure:
-          1. **Specimen Information** - Tissue type and collection details
-          2. **Microscopic Findings** - Detailed histological description
-          3. **Diagnostic Features** - Key pathological characteristics
-          4. **Impression** - Pathological diagnosis and grading
-          5. **Recommendations** - Additional testing or clinical correlation
-
-          Include detailed microscopic descriptions and diagnostic criteria.
-          Use proper pathological terminology and grading systems.
-          Use markdown formatting with **bold** for diagnostic features.`;
-
-        case 'clinical':
-        default:
-          return `You are an experienced physician generating a comprehensive clinical summary. ${baseInfo}
-          
-          Generate a detailed clinical summary with the following structure:
-          1. **Chief Complaints** - Main symptoms and concerns
-          2. **History of Present Illness** - Detailed symptom progression and timeline
-          3. **Physical Examination** - Relevant clinical findings
-          4. **Assessment and Plan** - Clinical impression, differential diagnosis, and treatment plan
-          5. **Follow-up** - Monitoring and next steps
-
-          IMPORTANT: Provide specific, detailed clinical assessments. Do NOT use generic phrases like:
-          - "Clinical assessment pending further evaluation"
-          - "Assessment pending"
-          - "Further evaluation needed"
-          - "Clinical impression pending"
-
-          Instead, provide:
-          - Specific clinical impressions based on symptoms and findings
-          - Detailed differential diagnoses with reasoning
-          - Concrete treatment recommendations
-          - Clear follow-up plans with timelines
-          - Specific clinical findings and their significance
-
-          Base your assessment on the conversation context and patient information provided.
-          Use proper medical terminology and provide realistic clinical reasoning.
-          Use markdown formatting with **bold** for important clinical findings.`;
-      }
+Generate realistic test results based on the patient's symptoms and clinical context.
+Use proper medical terminology and formatting.
+Use markdown formatting with **bold** for important findings and measurements.`;
     };
 
-    const systemPrompt = getReportTypePrompt(requested_report_type || 'clinical');
+    const systemPrompt = getReportTypePrompt(requested_report_type || 'clinical', specific_test_name);
 
     const { text: reportContent } = await generateText({
       model: openai('gpt-4o-mini'),
@@ -137,6 +126,22 @@ export async function POST(request: NextRequest) {
 
     // Parse the generated report to extract structured data
     const reportData = parseMedicalReport(reportContent, patient_info, requested_report_type)
+
+    // Add report to patient context if patientId is provided
+    if (patientId) {
+      try {
+        await contextManager.addReport(
+          patientId,
+          specific_test_name || test_type || requested_report_type,
+          reportData,
+          reportContent
+        )
+        console.log('✅ [GENERATE REPORT API] Report added to patient context')
+      } catch (contextError) {
+        console.error('⚠️ [GENERATE REPORT API] Error adding to context:', contextError)
+        // Continue with report generation even if context fails
+      }
+    }
 
     console.log('✅ [GENERATE REPORT API] Report generated successfully')
 

@@ -18,6 +18,12 @@ import { sampleCases } from "@/shared/data/sample-cases";
 import { MedicalReportModal } from "@/shared/components/shadow-mode/medical-report-modal";
 import { ReportTypeSelectionModal } from "@/shared/components/shadow-mode/report-type-selection-modal";
 import { ReportManagementModal } from "@/shared/components/shadow-mode/report-management-modal";
+import { SmartReportPopup } from "@/shared/components/shadow-mode/smart-report-popup";
+import { AnimatedReportCards } from "@/shared/components/shadow-mode/animated-report-cards";
+import { reportDetectionService, type DetectedTest } from "@/lib/report-detection-service";
+import { parallelReportGenerationService, type ReportGenerationResult, type GenerationProgress } from "@/lib/parallel-report-generation-service";
+import { contextManager } from "@/lib/context-manager";
+import { duplicateTestPreventionService } from "@/lib/duplicate-test-prevention-service";
 import { 
   differentialDiagnosisService,
   type DifferentialDiagnosisItem,
@@ -127,6 +133,29 @@ export function EnhancedLearningInterface({
   const [conversationPaused, setConversationPaused] = useState(false);
   const [selectedReportType, setSelectedReportType] = useState<string>('');
   
+  // Intelligent Report Generation state
+  const [showSmartReportPopup, setShowSmartReportPopup] = useState(false);
+  const [detectedTests, setDetectedTests] = useState<DetectedTest[]>([]);
+  const [currentDoctorThought, setCurrentDoctorThought] = useState<string>('');
+  const [generatedReports, setGeneratedReports] = useState<any[]>([]);
+  const [isGeneratingMultipleReports, setIsGeneratingMultipleReports] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState<GenerationProgress>({ completed: 0, total: 0 });
+  const [showGeneratedReports, setShowGeneratedReports] = useState(false);
+  const [autoApproveReports, setAutoApproveReports] = useState(false); // Debug toggle
+
+  // Debug: Monitor state changes
+  useEffect(() => {
+    console.log("🔍 [STATE DEBUG] showSmartReportPopup changed:", showSmartReportPopup);
+  }, [showSmartReportPopup]);
+
+  useEffect(() => {
+    console.log("🔍 [STATE DEBUG] detectedTests changed:", detectedTests.length, detectedTests);
+  }, [detectedTests]);
+
+  useEffect(() => {
+    console.log("🔍 [STATE DEBUG] currentDoctorThought changed:", currentDoctorThought?.substring(0, 50) + "...");
+  }, [currentDoctorThought]);
+  
   // Focus management for accessibility
   const mainContentRef = useRef<HTMLDivElement>(null);
   const [announcement, setAnnouncement] = useState<string>("");
@@ -168,7 +197,7 @@ export function EnhancedLearningInterface({
     }
   };
 
-  // Generate medical report - show report management interface
+  // Generate medical report - go directly to report type selection
   const generateMedicalReport = async () => {
     if (!session || !propMedicalCase) return;
     
@@ -176,8 +205,8 @@ export function EnhancedLearningInterface({
     setConversationPaused(true);
     console.log("Conversation paused for report generation - blocking new API calls");
     
-    // Show report management modal
-    setShowReportManagement(true);
+    // Show report type selection directly
+    setShowReportTypeSelection(true);
   };
 
   // Handle generating new report from report management modal
@@ -213,7 +242,8 @@ export function EnhancedLearningInterface({
               temperature: "98.6°F"
             }
           },
-          requested_report_type: reportType
+          requested_report_type: reportType,
+          patientId: session?.caseId || propMedicalCase?.id || `patient-${Date.now()}`
         }),
       });
 
@@ -239,6 +269,25 @@ export function EnhancedLearningInterface({
 
   // Resume conversation after report
   const resumeConversation = async () => {
+    // Save the current report to localStorage before closing
+    if (medicalReport && session?.caseId) {
+      const storageKey = `shadowModeReports_${session.caseId}`;
+      const existingReports = typeof window !== "undefined" ? 
+        JSON.parse(localStorage.getItem(storageKey) || '[]') : [];
+      
+      const newReport = {
+        id: `report-${Date.now()}`,
+        reportType: medicalReport.report_type || selectedReportType || "Clinical Summary",
+        reportContent: medicalReport,
+        patientInfo: session?.patientProfile || propMedicalCase?.patientProfile,
+        timestamp: new Date().toISOString(),
+      };
+      
+      const updatedReports = [newReport, ...existingReports];
+      localStorage.setItem(storageKey, JSON.stringify(updatedReports));
+      console.log("Report saved to patient info section");
+    }
+    
     setConversationPaused(false);
     setShowMedicalReportModal(false);
     setMedicalReport(null);
@@ -931,7 +980,8 @@ export function EnhancedLearningInterface({
         body: JSON.stringify({ 
           context, 
           conversation: [],
-          medicalReport: medicalReport || null
+          medicalReport: medicalReport || null,
+          generatedReports: generatedReports.length > 0 ? generatedReports : null
         }),
         },
         doctorMessage.id,
@@ -1006,7 +1056,8 @@ export function EnhancedLearningInterface({
           body: JSON.stringify({ 
             context, 
             conversation: [],
-            medicalReport: medicalReport || null
+            medicalReport: medicalReport || null,
+            generatedReports: generatedReports.length > 0 ? generatedReports : null
           }),
         });
 
@@ -1081,6 +1132,11 @@ export function EnhancedLearningInterface({
           timestamp: new Date().toISOString(),
         };
 
+        // Use consistent patient ID across all API calls
+        const consistentPatientId = session?.caseId || medicalCase?.id || `patient-${Date.now()}`;
+        
+        console.log('🔍 [PATIENT RESPONSE] Using consistent patient ID:', consistentPatientId);
+        
         const { response: patientResponse, apiTime } = await makeAPICall(
           "/api/learning/patient-response",
           {
@@ -1091,8 +1147,9 @@ export function EnhancedLearningInterface({
           body: JSON.stringify({ 
             question: lastMessage.content, 
             context,
-              instruction:
-                "Keep responses under 2 sentences and conversational. Be natural and realistic.",
+            instruction:
+              "Keep responses under 2 sentences and conversational. Be natural and realistic.",
+            patientId: consistentPatientId
           }),
           },
           patientMessage.id,
@@ -1677,7 +1734,14 @@ export function EnhancedLearningInterface({
         nurseReport: medicalCase?.nurseReport || null,
       };
 
-      console.log('📋 [DIFFERENTIAL DIAGNOSIS] Request data:', { context, conversationLength: conversation.length })
+      // Use consistent patient ID across all API calls
+      const consistentPatientId = session?.caseId || medicalCase?.id || `patient-${Date.now()}`;
+      
+      console.log('📋 [DIFFERENTIAL DIAGNOSIS] Request data:', { 
+        context, 
+        conversationLength: conversation.length,
+        patientId: consistentPatientId
+      })
 
       const startTime = Date.now();
       const response = await fetch("/api/learning/differential-diagnosis", {
@@ -1688,7 +1752,9 @@ export function EnhancedLearningInterface({
         body: JSON.stringify({ 
           context, 
           conversation,
-          medicalReport: medicalReport || null
+          medicalReport: medicalReport || null,
+          generatedReports: generatedReports.length > 0 ? generatedReports : null,
+          patientId: consistentPatientId
         }),
       });
       const responseTime = Date.now() - startTime;
@@ -1786,7 +1852,8 @@ export function EnhancedLearningInterface({
         body: JSON.stringify({ 
           context, 
           conversation: updatedConversation,
-          medicalReport: medicalReport || null
+          medicalReport: medicalReport || null,
+          generatedReports: generatedReports.length > 0 ? generatedReports : null
         }),
         },
         nextDoctorMessage.id,
@@ -1911,6 +1978,171 @@ export function EnhancedLearningInterface({
     }
   };
 
+  // Intelligent Report Detection and Handling
+  const detectAndHandleReportRecommendations = async (
+    doctorThought: string,
+    conversationHistory: any[]
+  ) => {
+    try {
+      console.log("🔍 [REPORT DETECTION] Analyzing doctor thought:", doctorThought);
+      
+      // Analyze doctor's thought for test recommendations
+      const detectionResult = reportDetectionService.analyzeDoctorThought(doctorThought, true); // Enable debug mode
+      
+      console.log("🔍 [REPORT DETECTION] Detection result:", {
+        hasRecommendations: detectionResult.hasRecommendations,
+        detectedTestsCount: detectionResult.detectedTests.length,
+        detectedTests: detectionResult.detectedTests
+      });
+      
+      if (detectionResult.hasRecommendations && detectionResult.detectedTests.length > 0) {
+        console.log("🔍 [REPORT DETECTION] ✅ Detected test recommendations:", detectionResult.detectedTests);
+        
+        // Get patient ID for duplicate checking
+        const patientId = session?.caseId || medicalCase?.id || `patient-${Date.now()}`;
+        
+        // Check for duplicates and filter out already available tests
+        const filteredTests: DetectedTest[] = [];
+        const duplicateNotes: string[] = [];
+        
+        for (const test of detectionResult.detectedTests) {
+          try {
+            const duplicateCheck = await duplicateTestPreventionService.checkForDuplicate({
+              testType: test.type,
+              patientId,
+              specificTestName: test.type
+            });
+            
+            if (duplicateCheck.isDuplicate) {
+              console.log(`🚫 [DUPLICATE PREVENTION] Preventing duplicate ${test.type} request`);
+              duplicateNotes.push(duplicateCheck.systemNote || `[SYSTEM NOTE: ${test.type} report already available in patient records.]`);
+              
+              // Add system note to conversation history
+              contextManager.updateConversationHistory(patientId, {
+                role: 'system',
+                content: duplicateCheck.systemNote || `[SYSTEM NOTE: ${test.type} report already available in patient records.]`,
+                timestamp: new Date().toISOString()
+              });
+            } else {
+              console.log(`✅ [DUPLICATE PREVENTION] ${test.type} is available for generation`);
+              filteredTests.push(test);
+            }
+          } catch (error) {
+            console.error(`❌ [DUPLICATE PREVENTION] Error checking ${test.type}:`, error);
+            // If duplicate check fails, allow the test to proceed
+            filteredTests.push(test);
+          }
+        }
+        
+        // Show duplicate notes if any
+        if (duplicateNotes.length > 0) {
+          console.log("📝 [DUPLICATE PREVENTION] Duplicate notes:", duplicateNotes);
+          // You could show these notes in the UI if needed
+        }
+        
+        // Only proceed if there are tests that can be generated
+        if (filteredTests.length > 0) {
+          console.log("🔍 [REPORT DETECTION] ✅ Filtered tests available for generation:", filteredTests);
+          
+          // Store filtered detection results
+          setDetectedTests(filteredTests);
+          setCurrentDoctorThought(doctorThought);
+          
+          console.log("🔍 [REPORT DETECTION] State updated - filteredTests:", filteredTests.length);
+          console.log("🔍 [REPORT DETECTION] Auto-approve mode:", autoApproveReports);
+          
+          // Auto-approve if debug mode is enabled
+          if (autoApproveReports) {
+            console.log("🤖 [REPORT DETECTION] Auto-approving filtered tests (debug mode)");
+            await handleGenerateSelectedReports(filteredTests);
+          } else {
+            console.log("🔍 [REPORT DETECTION] Showing smart popup for user selection");
+            console.log("🔍 [REPORT DETECTION] Setting showSmartReportPopup to true");
+            // Show smart popup for user selection
+            setShowSmartReportPopup(true);
+            setConversationPaused(true);
+            console.log("🔍 [REPORT DETECTION] Popup state set - should show popup now");
+          }
+        } else {
+          console.log("🔍 [REPORT DETECTION] ❌ All detected tests are duplicates - no new tests to generate");
+        }
+      } else {
+        console.log("🔍 [REPORT DETECTION] ❌ No test recommendations detected");
+      }
+    } catch (error) {
+      console.error("❌ [REPORT DETECTION] Error in report detection:", error);
+    }
+  };
+
+  // Handle generating selected reports
+  const handleGenerateSelectedReports = async (selectedTests: DetectedTest[]) => {
+    if (selectedTests.length === 0) return;
+    
+    setIsGeneratingMultipleReports(true);
+    setShowSmartReportPopup(false);
+    setShowGeneratedReports(true);
+    
+    try {
+      const results = await parallelReportGenerationService.generateReports(
+        selectedTests,
+        {
+          name: propMedicalCase?.patientProfile?.name || 'Patient',
+          age: propMedicalCase?.patientProfile?.age || 45,
+          gender: propMedicalCase?.patientProfile?.gender || 'Unknown',
+          medicalHistory: propMedicalCase?.history || 'Not specified',
+          vitals: propMedicalCase?.vitalSigns || {}
+        },
+        session.conversation || [],
+        currentDoctorThought,
+        session?.caseId || propMedicalCase?.id || `patient-${Date.now()}`,
+        (progress) => {
+          setGenerationProgress(progress);
+        }
+      );
+      
+      // Process successful results
+      const successfulReports = results
+        .filter(result => result.success && result.report)
+        .map(result => ({
+          id: `report-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+          reportType: result.testType,
+          reportContent: result.report,
+          patientInfo: {
+            name: propMedicalCase?.patientProfile?.name || 'Patient',
+            age: propMedicalCase?.patientProfile?.age || 45,
+            gender: propMedicalCase?.patientProfile?.gender || 'Unknown'
+          },
+          timestamp: new Date().toISOString(),
+          doctorThoughtContext: currentDoctorThought
+        }));
+      
+      setGeneratedReports(successfulReports);
+      
+      // Save to localStorage
+      if (session?.caseId && successfulReports.length > 0) {
+        const storageKey = `shadowModeReports_${session.caseId}`;
+        const existingReports = typeof window !== "undefined" ? 
+          JSON.parse(localStorage.getItem(storageKey) || '[]') : [];
+        const updatedReports = [...successfulReports, ...existingReports];
+        localStorage.setItem(storageKey, JSON.stringify(updatedReports));
+        console.log("📋 Reports saved to patient info section");
+      }
+      
+    } catch (error) {
+      console.error("Error generating reports:", error);
+    } finally {
+      setIsGeneratingMultipleReports(false);
+    }
+  };
+
+  // Handle continue conversation after reports
+  const handleContinueAfterReports = () => {
+    setShowGeneratedReports(false);
+    setGeneratedReports([]);
+    setConversationPaused(false);
+    console.log("🔄 Conversation resumed with new report context");
+  };
+
   // Generate real-time doctor thoughts
   const generateDoctorThought = async (
     context: string,
@@ -1927,6 +2159,11 @@ export function EnhancedLearningInterface({
     setIsGeneratingThought(true);
     setCurrentThought("");
     
+    // Use consistent patient ID across all API calls
+    const consistentPatientId = session?.caseId || medicalCase?.id || `patient-${Date.now()}`;
+    
+    console.log('🔍 [DOCTOR THOUGHT] Using consistent patient ID:', consistentPatientId);
+    
     try {
       const response = await fetch("/api/learning/doctor-thought", {
         method: "POST",
@@ -1940,11 +2177,14 @@ export function EnhancedLearningInterface({
           patientInfo: {
             age: medicalCase?.age || "Not specified",
             gender: medicalCase?.gender || "Not specified",
-              occupation: medicalCase?.occupation || "Not specified",
+            name: medicalCase?.patientProfile?.name || "Patient",
+            occupation: medicalCase?.occupation || "Not specified",
             },
             instruction:
               "Generate a concise one-sentence reasoning thought (max 25 words). Focus on immediate clinical observation or next step.",
-            medicalReport: medicalReport || null
+            medicalReport: medicalReport || null,
+            generatedReports: generatedReports.length > 0 ? generatedReports : null,
+            patientId: consistentPatientId
           }),
         }
       );
@@ -1977,6 +2217,11 @@ export function EnhancedLearningInterface({
         newMap.set(conversationKey, [...existingThoughts, newThought]);
         return newMap;
       });
+
+      // Intelligent Report Detection
+      console.log("🔍 [MAIN] About to call detectAndHandleReportRecommendations");
+      await detectAndHandleReportRecommendations(thought, conversationHistory);
+      console.log("🔍 [MAIN] detectAndHandleReportRecommendations completed");
     } catch (error) {
       console.error("Error generating doctor thought:", error);
       setCurrentThought("Analyzing patient presentation...");
@@ -2191,8 +2436,14 @@ export function EnhancedLearningInterface({
             occupation: medicalCase?.occupation || "Not specified",
           },
           instruction: "Generate a concise one-sentence reasoning thought (max 20 words). Focus on immediate clinical observation.",
-          medicalReport: medicalReport || null
+          medicalReport: medicalReport || null,
+          generatedReports: generatedReports.length > 0 ? generatedReports : null
         };
+        
+        // Debug: Log when generated reports are being sent
+        if (generatedReports.length > 0) {
+          console.log("📋 [API CONTEXT] Sending generated reports to doctor thought API:", generatedReports.length);
+        }
         
         try {
           
@@ -2232,6 +2483,18 @@ export function EnhancedLearningInterface({
               ));
               setCurrentThought(fullText);
               console.log(`🧠 Doctor Thought Streaming Complete: ${responseTime}ms`);
+              
+              // Intelligent Report Detection for streaming thoughts
+              console.log("🔍 [STREAMING] About to call detectAndHandleReportRecommendations");
+              detectAndHandleReportRecommendations(fullText, conversationHistory);
+              
+              // Debug: Log generated reports context
+              if (generatedReports.length > 0) {
+                console.log("📋 [REPORT CONTEXT] Generated reports available for next API calls:", generatedReports.length);
+                generatedReports.forEach((report, index) => {
+                  console.log(`📋 [REPORT CONTEXT] Report ${index + 1}: ${report.reportType} - ${report.timestamp}`);
+                });
+              }
             }
           );
           
@@ -2314,7 +2577,8 @@ export function EnhancedLearningInterface({
           context: optimizedContext,
           conversation: recentConversation, // Optimized: reduced context
           currentCase: medicalCase,
-          medicalReport: medicalReport || null
+          medicalReport: medicalReport || null,
+          generatedReports: generatedReports.length > 0 ? generatedReports : null
         };
         
         try {
@@ -2585,6 +2849,11 @@ export function EnhancedLearningInterface({
               conversationHistory: updatedConversation,
             };
 
+            // Use consistent patient ID across all API calls
+            const consistentPatientId = session?.caseId || medicalCase?.id || `patient-${Date.now()}`;
+            
+            console.log('🔍 [PATIENT RESPONSE] Using consistent patient ID:', consistentPatientId);
+            
             const response = await fetch("/api/learning/patient-response", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -2592,6 +2861,7 @@ export function EnhancedLearningInterface({
                 context,
                 conversation: updatedConversation,
                 question: studentQuestionInput,
+                patientId: consistentPatientId
               }),
             });
             const responseTime = Date.now() - startTime;
@@ -2929,19 +3199,6 @@ export function EnhancedLearningInterface({
             </button>
 
 
-            {/* Generate Report Button */}
-            <button
-              onClick={generateMedicalReport}
-              disabled={isGeneratingReport || conversationPaused}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all bg-green-600 hover:bg-green-700 disabled:bg-gray-400 text-white"
-            >
-              {isGeneratingReport ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <ClipboardList size={14} />
-              )}
-              {isGeneratingReport ? 'Generating...' : 'Generate Report'}
-            </button>
             
             {/* Debug Mode Toggle */}
             <button
@@ -2955,6 +3212,47 @@ export function EnhancedLearningInterface({
               <Settings size={14} />
               Debug Mode
             </button>
+
+            {/* Auto-Approve Reports Toggle */}
+            <button
+              onClick={() => setAutoApproveReports(!autoApproveReports)}
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+                autoApproveReports
+                  ? "bg-green-600 hover:bg-green-700 text-white"
+                  : "bg-gray-600 hover:bg-gray-700 text-white"
+              }`}
+            >
+              <Brain size={14} />
+              Auto-Approve
+            </button>
+
+            {/* Test Popup Button */}
+            <button
+              onClick={() => {
+                console.log("🧪 [TEST] Manually triggering popup");
+                setDetectedTests([{
+                  type: "ECG",
+                  category: "special",
+                  confidence: 0.9,
+                  originalText: "ECG"
+                }]);
+                setCurrentDoctorThought("Test doctor thought for ECG");
+                setShowSmartReportPopup(true);
+                setConversationPaused(true);
+              }}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all bg-purple-600 hover:bg-purple-700 text-white"
+            >
+              <FileText size={14} />
+              Test Popup
+            </button>
+
+            {/* Generated Reports Indicator */}
+            {generatedReports.length > 0 && (
+              <div className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium bg-green-600 text-white">
+                <FileText size={14} />
+                Reports: {generatedReports.length}
+              </div>
+            )}
 
             {/* Conversation Mode Toggle */}
             <button
@@ -3281,27 +3579,59 @@ export function EnhancedLearningInterface({
                       <span className="text-emerald-400">Processing...</span>
                     </>
                   ) : conversationMode === "manual" ? (
-                    <button
-                      onClick={handleContinueConversation}
-                      disabled={isProcessing}
-                      className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white text-sm py-1.5 px-3 rounded-md transition-colors flex items-center gap-1.5"
-                    >
-                      {isProcessing ? (
-                        <>
-                          <div className="w-3 h-3 border border-white border-t-transparent rounded-full animate-spin" />
-                          Processing...
-                    </>
-                  ) : (
-                        <>
-                          <PlayCircle className="w-3 h-3" />
-                          Continue
+                    <div className="flex items-center gap-2">
+                      {/* Generate Report Button */}
+                      <button
+                        onClick={generateMedicalReport}
+                        disabled={isGeneratingReport || conversationPaused}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all bg-green-600 hover:bg-green-700 disabled:bg-gray-400 text-white"
+                      >
+                        {isGeneratingReport ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <ClipboardList size={14} />
+                        )}
+                        {isGeneratingReport ? 'Generating...' : 'Generate Report'}
+                      </button>
+                      
+                      <button
+                        onClick={handleContinueConversation}
+                        disabled={isProcessing}
+                        className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white text-sm py-1.5 px-3 rounded-md transition-colors flex items-center gap-1.5"
+                      >
+                        {isProcessing ? (
+                          <>
+                            <div className="w-3 h-3 border border-white border-t-transparent rounded-full animate-spin" />
+                            Processing...
                         </>
-                      )}
-                    </button>
+                      ) : (
+                            <>
+                              <PlayCircle className="w-3 h-3" />
+                              Continue
+                            </>
+                          )}
+                      </button>
+                    </div>
                   ) : (
-                    <Badge className="bg-emerald-600 text-white">
-                      Auto-Continuing
-                    </Badge>
+                    <div className="flex items-center gap-2">
+                      {/* Generate Report Button for Auto Mode */}
+                      <button
+                        onClick={generateMedicalReport}
+                        disabled={isGeneratingReport || conversationPaused}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-all bg-green-600 hover:bg-green-700 disabled:bg-gray-400 text-white"
+                      >
+                        {isGeneratingReport ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <ClipboardList size={14} />
+                        )}
+                        {isGeneratingReport ? 'Generating...' : 'Generate Report'}
+                      </button>
+                      
+                      <Badge className="bg-emerald-600 text-white">
+                        Auto-Continuing
+                      </Badge>
+                    </div>
                   )}
                 </div>
               ) : (
@@ -3643,7 +3973,7 @@ export function EnhancedLearningInterface({
 
           {/* AI Supervisor Panel */}
           <div
-            className={`h-[350px] border-r flex flex-col transition-colors duration-300 ${
+            className={`flex-1 border-r flex flex-col transition-colors duration-300 ${
                   isDarkMode 
                 ? "bg-slate-800 border-slate-700"
                 : "bg-white border-gray-200"
@@ -4129,6 +4459,61 @@ export function EnhancedLearningInterface({
                   })()}
                 </div>
               </div>
+
+              {/* Generated Reports Section */}
+              <div className="bg-purple-50 dark:bg-purple-900/20 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <FileText className="w-5 h-5 text-purple-600" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                    Generated Reports
+                  </h3>
+                </div>
+                <div className="space-y-3">
+                  {(() => {
+                    // Get reports from localStorage for this case
+                    const caseId = session?.caseId || propMedicalCase?.id;
+                    if (!caseId) return <div className="text-sm text-gray-500 dark:text-gray-400">No case ID available</div>;
+                    
+                    const storageKey = `shadowModeReports_${caseId}`;
+                    const savedReports = typeof window !== "undefined" ? localStorage.getItem(storageKey) : null;
+                    const reports = savedReports ? JSON.parse(savedReports) : [];
+                    
+                    if (reports.length === 0) {
+                      return (
+                        <div className="text-center py-4">
+                          <FileText className="w-8 h-8 mx-auto mb-2 text-gray-400" />
+                          <p className="text-sm text-gray-500 dark:text-gray-400">No reports generated yet</p>
+                          <p className="text-xs text-gray-400 dark:text-gray-500">Generate your first report to get started</p>
+                        </div>
+                      );
+                    }
+                    
+                    return reports.map((report: any) => (
+                      <div
+                        key={report.id}
+                        className="bg-white dark:bg-slate-800 rounded-lg p-4 border border-gray-200 dark:border-slate-600 hover:shadow-md transition-shadow"
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center gap-2">
+                            <FileText className="w-4 h-4 text-purple-600" />
+                            <span className="font-medium text-gray-900 dark:text-white">
+                              {report.reportType} Report
+                            </span>
+                          </div>
+                          <span className="text-xs text-gray-500 dark:text-gray-400">
+                            {new Date(report.timestamp).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <div className="text-sm text-gray-600 dark:text-gray-300">
+                          <p className="line-clamp-2">
+                            <strong>Findings:</strong> {report.reportContent?.findings?.substring(0, 100)}...
+                          </p>
+                        </div>
+                      </div>
+                    ));
+                  })()}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -4574,6 +4959,59 @@ export function EnhancedLearningInterface({
         onResumeConversation={resumeConversation}
         reportType={selectedReportType}
       />
+
+      {/* Smart Report Popup */}
+      <SmartReportPopup
+        isOpen={showSmartReportPopup}
+        onClose={() => {
+          setShowSmartReportPopup(false);
+          setConversationPaused(false);
+        }}
+        onGenerateReports={handleGenerateSelectedReports}
+        detectedTests={detectedTests}
+        isGenerating={isGeneratingMultipleReports}
+        doctorThought={currentDoctorThought}
+      />
+
+      {/* Generated Reports Display */}
+      {showGeneratedReports && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden">
+            <div className="p-6 border-b border-gray-200 dark:border-slate-700">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-purple-600 rounded-full flex items-center justify-center">
+                    <FileText className="w-6 h-6 text-white" />
+                  </div>
+                  <div>
+                    <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
+                      Generated Reports
+                    </h2>
+                    <p className="text-sm text-gray-600 dark:text-gray-400">
+                      Based on doctor's clinical recommendations
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowGeneratedReports(false)}
+                  className="w-8 h-8 bg-gray-100 dark:bg-slate-700 hover:bg-gray-200 dark:hover:bg-slate-600 rounded-full flex items-center justify-center transition-colors"
+                >
+                  <X className="w-5 h-5 text-gray-500" />
+                </button>
+              </div>
+            </div>
+            
+            <div className="p-6 overflow-y-auto max-h-[calc(90vh-120px)]">
+              <AnimatedReportCards
+                reports={generatedReports}
+                onContinueConversation={handleContinueAfterReports}
+                isGenerating={isGeneratingMultipleReports}
+                generationProgress={generationProgress}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Ask Doctor Button */}
       <button

@@ -17,12 +17,10 @@ export interface NurseReportData {
 
 class NurseReportService {
   private checkAPIKey(): void {
-    // Hardcoded API key for development
-    const apiKey = "REMOVEDproj-4NvlKCZS8iKlqZ9QCeiG4d84oNYLGgBku9Ay4c40BEgOIEVz-fxVqyXd2rif4Czzw2aOtFtJjWT3BlbkFJ8KP-8CXFMk1NyWYGcZWJWwvHzkwl_EQX9T17GDv4EMD487Pa_eS1tt3UC_geDc8Knwg3LAFiwA"
+    const apiKey = process.env.OPENAI_API_KEY
     if (!apiKey) {
-      throw new Error("OpenAI API key not configured")
+      throw new Error("OpenAI API key not configured. Please set OPENAI_API_KEY in your .env.local file")
     }
-    process.env.OPENAI_API_KEY = apiKey
   }
 
   async generateNurseReport(medicalCase: MedicalCase, mode: "learning" | "practice"): Promise<NurseReportData> {

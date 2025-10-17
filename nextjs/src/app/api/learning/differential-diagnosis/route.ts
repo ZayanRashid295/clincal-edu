@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { generateText } from 'ai'
 import { openai } from '@ai-sdk/openai'
+import { contextManager } from '@/lib/context-manager'
 
 export async function POST(request: NextRequest) {
   try {
     console.log('🔍 [DIFFERENTIAL DIAGNOSIS API] Starting optimized differential diagnosis generation...')
-    const { context, conversation, medicalReport } = await request.json()
+    const { context, conversation, medicalReport, patientId, currentCase } = await request.json()
+    
+    // Generate patientId if not provided
+    const effectivePatientId = patientId || currentCase?.id || `patient-${Date.now()}`
     
     // Optimize: Only use recent context (last 3 exchanges)
     const recentConversation = conversation?.slice(-6) || []
@@ -13,15 +17,28 @@ export async function POST(request: NextRequest) {
     
     console.log('📋 [DIFFERENTIAL DIAGNOSIS API] Optimized request data:', { 
       conversationLength: recentConversation.length,
-      context: context?.disease || 'Unknown'
+      context: context?.disease || 'Unknown',
+      patientId: effectivePatientId,
+      hasPatientId: !!effectivePatientId
     })
 
     // Ensure API key is available
-    const apiKey = process.env.OPENAI_API_KEY || "REMOVEDproj-4NvlKCZS8iKlqZ9QCeiG4d84oNYLGgBku9Ay4c40BEgOIEVz-fxVqyXd2rif4Czzw2aOtFtJjWT3BlbkFJ8KP-8CXFMk1NyWYGcZWJWwvHzkwl_EQX9T17GDv4EMD487Pa_eS1tt3UC_geDc8Knwg3LAFiwA"
-    process.env.OPENAI_API_KEY = apiKey
+    const apiKey = process.env.OPENAI_API_KEY
+    if (!apiKey) {
+      return NextResponse.json({ error: "OpenAI API key not configured. Please set OPENAI_API_KEY in your .env.local file" }, { status: 500 })
+    }
 
     const { disease, symptoms, patientProfile } = context
 
+    // Get patient context with existing reports
+    const differentialContext = contextManager.getDifferentialDiagnosisContext(effectivePatientId)
+    
+    console.log('📋 [DIFFERENTIAL DIAGNOSIS API] Context data:', {
+      patientId: effectivePatientId,
+      hasDifferentialContext: !!differentialContext,
+      contextLength: differentialContext.length
+    })
+    
     // Include medical report context if available
     const reportContext = medicalReport ? `
 MEDICAL REPORT CONTEXT:
@@ -43,11 +60,12 @@ Chief Complaint: ${symptoms?.join(', ') || 'Not specified'}
 Known Disease: ${disease || 'Unknown'}
 
 ${reportContext}
+${differentialContext}
 
 Recent conversation:
 ${conversationText}
 
-Generate 4 realistic medical conditions with probabilities that sum to 100. Return ONLY the JSON array, no markdown formatting.`
+Generate 4 realistic medical conditions with probabilities that sum to 100. Reference available reports in your reasoning. Return ONLY the JSON array, no markdown formatting.`
 
     // Add timeout handling
     const controller = new AbortController()
