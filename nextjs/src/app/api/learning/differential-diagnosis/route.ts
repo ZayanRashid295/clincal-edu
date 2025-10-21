@@ -1,84 +1,59 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { generateText } from 'ai'
 import { openai } from '@ai-sdk/openai'
-import { contextManager } from '@/lib/context-manager'
 
 export async function POST(request: NextRequest) {
   try {
-    console.log('🔍 [DIFFERENTIAL DIAGNOSIS API] Starting optimized differential diagnosis generation...')
-    const { context, conversation, medicalReport, patientId, currentCase } = await request.json()
+    console.log('🔍 [DIFFERENTIAL DIAGNOSIS API] Starting differential diagnosis generation...')
+    const { currentCase, patientInfo, doctorQuestion, doctorThought, patientResponse, reports = [] } = await request.json()
     
-    // Generate patientId if not provided
-    const effectivePatientId = patientId || currentCase?.id || `patient-${Date.now()}`
-    
-    // Optimize: Only use recent context (last 3 exchanges)
-    const recentConversation = conversation?.slice(-6) || []
-    const conversationText = recentConversation.map((msg: any) => `${msg.role}: ${msg.content}`).join('\n')
-    
-    console.log('📋 [DIFFERENTIAL DIAGNOSIS API] Optimized request data:', { 
-      conversationLength: recentConversation.length,
-      context: context?.disease || 'Unknown',
-      patientId: effectivePatientId,
-      hasPatientId: !!effectivePatientId
+    console.log('📋 [DIFFERENTIAL DIAGNOSIS API] Request data:', { 
+      hasCase: !!currentCase,
+      hasQuestion: !!doctorQuestion,
+      hasThought: !!doctorThought,
+      hasResponse: !!patientResponse,
+      reportsCount: Array.isArray(reports) ? reports.length : 0
     })
 
     // Ensure API key is available
     const apiKey = process.env.OPENAI_API_KEY
     if (!apiKey) {
-      return NextResponse.json({ error: "OpenAI API key not configured. Please set OPENAI_API_KEY in your .env.local file" }, { status: 500 })
+      return NextResponse.json({ error: "OpenAI API key not configured" }, { status: 500 })
     }
 
-    const { disease, symptoms, patientProfile } = context
-
-    // Get patient context with existing reports
-    const differentialContext = contextManager.getDifferentialDiagnosisContext(effectivePatientId)
+    // Use reports from request body (sequential flow) - this is our single source of truth
+    const effectiveReports = Array.isArray(reports) ? reports : [];
     
-    console.log('📋 [DIFFERENTIAL DIAGNOSIS API] Context data:', {
-      patientId: effectivePatientId,
-      hasDifferentialContext: !!differentialContext,
-      contextLength: differentialContext.length
-    })
-    
-    // Include medical report context if available
-    const reportContext = medicalReport ? `
-MEDICAL REPORT CONTEXT:
-- Report Type: ${medicalReport.report_type}
-- Findings: ${medicalReport.findings}
-- Impression: ${medicalReport.impression}
-- Recommendations: ${medicalReport.recommendations}
+    const reportsContextBlock = effectiveReports.length > 0 ? `
+EXISTING GENERATED REPORTS:
+${effectiveReports.map((r: any) => `- ${r.type}: ${r.summary || r.fullReport || ''}`).join('\n')}
 
-IMPORTANT: Use this medical report information to inform your differential diagnosis. The report findings should influence the probability and reasoning for each condition.
+Incorporate these findings into your probabilities and reasons, and avoid recommending the same tests again unless clinically justified.
 ` : ''
 
-    // Optimized lightweight prompt
     const systemPrompt = `You are a medical doctor generating a differential diagnosis. Return ONLY a valid JSON array with exactly this format:
 
 [{"condition": "Specific Medical Condition", "probability": 45, "reason": "Clinical reasoning", "category": "primary"}, {"condition": "Alternative Condition", "probability": 25, "reason": "Alternative diagnosis", "category": "secondary"}, {"condition": "Rare Condition", "probability": 20, "reason": "Less common but important", "category": "rare"}, {"condition": "Rule Out Condition", "probability": 10, "reason": "Important to exclude", "category": "rule-out"}]
 
-Patient: ${patientProfile?.age || 'Unknown'} year old ${patientProfile?.gender || 'patient'}
-Chief Complaint: ${symptoms?.join(', ') || 'Not specified'}
-Known Disease: ${disease || 'Unknown'}
+Patient: ${patientInfo?.age || 'Unknown'} year old ${patientInfo?.gender || 'patient'}
+Chief Complaint: ${currentCase?.chiefComplaint || 'Not specified'}
+Symptoms: ${(currentCase?.symptoms || []).join(', ')}
 
-${reportContext}
-${differentialContext}
+${reportsContextBlock}
 
-Recent conversation:
-${conversationText}
+Recent clinical interaction:
+- Doctor Question: ${doctorQuestion || 'N/A'}
+- Doctor's Clinical Reasoning: ${doctorThought || 'N/A'}
+- Patient Response: ${patientResponse || 'N/A'}
 
 Generate 4 realistic medical conditions with probabilities that sum to 100. Reference available reports in your reasoning. Return ONLY the JSON array, no markdown formatting.`
-
-    // Add timeout handling
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 8000) // 8 second timeout for diagnosis
 
     const { text } = await generateText({
       model: openai('gpt-4o-mini'),
       system: systemPrompt,
-      prompt: `Generate differential diagnosis.`,
+      prompt: `Generate differential diagnosis based on the clinical interaction.`,
       temperature: 0.7,
     })
-
-    clearTimeout(timeoutId)
 
     console.log('🤖 [DIFFERENTIAL DIAGNOSIS API] Raw AI response:', text)
 
@@ -137,5 +112,3 @@ Generate 4 realistic medical conditions with probabilities that sum to 100. Refe
     )
   }
 }
-
-

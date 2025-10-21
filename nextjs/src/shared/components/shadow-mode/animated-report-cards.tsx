@@ -23,11 +23,16 @@ interface GeneratedReport {
   id: string;
   reportType: string;
   reportContent: {
-    findings: string;
-    impression: string;
-    recommendations: string;
-    report_type: string;
-    generated_at: string;
+    findings?: string;
+    impression?: string;
+    recommendations?: string;
+    report_type?: string;
+    generated_at?: string;
+    // New API format
+    type?: string;
+    summary?: string;
+    fullReport?: string;
+    timestamp?: string;
   };
   patientInfo: any;
   timestamp: string;
@@ -43,6 +48,10 @@ interface AnimatedReportCardsProps {
 }
 
 const getReportIcon = (reportType: string) => {
+  if (!reportType || typeof reportType !== 'string') {
+    console.warn('getReportIcon: Invalid reportType:', reportType);
+    return '📋';
+  }
   const type = reportType.toLowerCase();
   if (type.includes('ct') || type.includes('mri') || type.includes('x-ray')) return '🩻';
   if (type.includes('blood') || type.includes('lab')) return '🧪';
@@ -52,6 +61,10 @@ const getReportIcon = (reportType: string) => {
 };
 
 const getReportColor = (reportType: string) => {
+  if (!reportType || typeof reportType !== 'string') {
+    console.warn('getReportColor: Invalid reportType:', reportType);
+    return 'border-gray-200 bg-gray-50';
+  }
   const type = reportType.toLowerCase();
   if (type.includes('ct') || type.includes('mri') || type.includes('x-ray')) return 'border-blue-200 bg-blue-50';
   if (type.includes('blood') || type.includes('lab')) return 'border-green-200 bg-green-50';
@@ -93,27 +106,30 @@ export function AnimatedReportCards({
   };
 
   const copyReport = (report: GeneratedReport) => {
+    const reportType = report.type || report.reportType || 'Unknown Report';
+    const reportId = report.id || `${report.type}-${report.timestamp}`;
     const reportText = `
-${report.reportType} Report
+${reportType} Report
 Generated: ${formatTimestamp(report.timestamp)}
 Patient: ${report.patientInfo?.name || 'Unknown'}
 
 FINDINGS:
-${report.reportContent.findings}
+${report.reportContent?.findings || report.reportContent?.summary || report.summary || report.fullReport || 'No findings available'}
 
 IMPRESSION:
-${report.reportContent.impression}
+${report.reportContent?.impression || report.reportContent?.summary || report.summary || 'No impression available'}
 
 RECOMMENDATIONS:
-${report.reportContent.recommendations}
+${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
     `.trim();
     
     navigator.clipboard.writeText(reportText);
-    onReportAction?.(report.id, 'copy');
+    onReportAction?.(reportId, 'copy');
   };
 
   const downloadReport = (report: GeneratedReport) => {
-    onReportAction?.(report.id, 'download');
+    const reportId = report.id || `${report.type}-${report.timestamp}`;
+    onReportAction?.(reportId, 'download');
   };
 
   return (
@@ -152,13 +168,15 @@ ${report.reportContent.recommendations}
       {/* Report Cards */}
       <AnimatePresence>
         {reports.map((report, index) => {
-          const isExpanded = expandedReports.has(report.id);
-          const icon = getReportIcon(report.reportType);
-          const colorClass = getReportColor(report.reportType);
+          const reportId = report.id || `${report.type}-${report.timestamp}-${index}`;
+          const isExpanded = expandedReports.has(reportId);
+          const reportType = report.type || report.reportType || 'Unknown Report';
+          const icon = getReportIcon(reportType);
+          const colorClass = getReportColor(reportType);
           
           return (
             <motion.div
-              key={report.id}
+              key={reportId}
               initial={{ opacity: 0, y: 50, scale: 0.95 }}
               animate={{ 
                 opacity: 1, 
@@ -181,7 +199,7 @@ ${report.reportContent.recommendations}
                       <div className="text-2xl">{icon}</div>
                       <div>
                         <CardTitle className="text-lg font-semibold text-gray-900">
-                          {report.reportType}
+                          {reportType}
                         </CardTitle>
                         <div className="flex items-center gap-2 text-sm text-gray-600">
                           <Clock className="w-3 h-3" />
@@ -196,7 +214,7 @@ ${report.reportContent.recommendations}
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => toggleExpanded(report.id)}
+                        onClick={() => toggleExpanded(reportId)}
                         className="text-gray-600 hover:text-gray-900"
                       >
                         {isExpanded ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -225,7 +243,7 @@ ${report.reportContent.recommendations}
                             <div className="bg-white border border-gray-200 rounded-lg p-3">
                               <div className="prose prose-sm max-w-none">
                                 <ReactMarkdown>
-                                  {report.reportContent.findings}
+                                  {report.reportContent?.findings || report.reportContent?.summary || report.summary || report.fullReport || 'No findings available'}
                                 </ReactMarkdown>
                               </div>
                             </div>
@@ -240,7 +258,7 @@ ${report.reportContent.recommendations}
                             <div className="bg-white border border-gray-200 rounded-lg p-3">
                               <div className="prose prose-sm max-w-none">
                                 <ReactMarkdown>
-                                  {report.reportContent.impression}
+                                  {report.reportContent?.impression || report.reportContent?.summary || report.summary || 'No impression available'}
                                 </ReactMarkdown>
                               </div>
                             </div>
@@ -255,7 +273,7 @@ ${report.reportContent.recommendations}
                             <div className="bg-white border border-gray-200 rounded-lg p-3">
                               <div className="prose prose-sm max-w-none">
                                 <ReactMarkdown>
-                                  {report.reportContent.recommendations}
+                                  {report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
                                 </ReactMarkdown>
                               </div>
                             </div>
@@ -302,11 +320,14 @@ ${report.reportContent.recommendations}
                   ) : (
                     <div className="space-y-2">
                       <p className="text-sm text-gray-600 line-clamp-2">
-                        <strong>Findings:</strong> {report.reportContent.findings.substring(0, 150)}...
+                        <strong>Findings:</strong> {
+                          (report.reportContent?.findings || report.reportContent?.summary || report.summary || report.fullReport || 'No findings available')
+                            .substring(0, 150)
+                        }...
                       </p>
                       <div className="flex items-center gap-2">
                         <Badge variant="secondary" className="text-xs">
-                          {report.reportContent.report_type}
+                          {report.reportContent?.report_type || report.reportContent?.type || reportType}
                         </Badge>
                         <span className="text-xs text-gray-500">
                           Click to expand for full report

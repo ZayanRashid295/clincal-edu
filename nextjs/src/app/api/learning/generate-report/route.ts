@@ -1,153 +1,76 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { generateText } from 'ai'
 import { openai } from '@ai-sdk/openai'
-import { contextManager } from '@/lib/context-manager'
 
 export async function POST(request: NextRequest) {
   try {
     console.log('📋 [GENERATE REPORT API] Starting medical report generation...')
     const { 
-      conversation, 
-      patient_info, 
-      requested_report_type,
-      specific_test_name,
-      test_type,
-      doctor_thought_context,
-      conversation_summary,
-      case_context,
-      patientId
+      requestedReports,
+      currentCase,
+      patientInfo
     } = await request.json()
     
     console.log('📋 [GENERATE REPORT API] Request data:', { 
-      conversationLength: conversation?.length || 0,
-      patientName: patient_info?.name,
-      reportType: requested_report_type,
-      specificTestName: specific_test_name,
-      testType: test_type,
-      hasCaseContext: !!case_context
+      requestedReportsCount: requestedReports?.length || 0,
+      hasCase: !!currentCase,
+      patientName: patientInfo?.name
     })
 
     // Ensure API key is available
     const apiKey = process.env.OPENAI_API_KEY
     if (!apiKey) {
-      return NextResponse.json({ error: "OpenAI API key not configured. Please set OPENAI_API_KEY in your .env.local file" }, { status: 500 })
+      return NextResponse.json({ error: "OpenAI API key not configured" }, { status: 500 })
     }
 
-    // Format conversation for context
-    const conversationText = conversation?.map((msg: any) => 
-      `${msg.role}: ${msg.content}`
-    ).join('\n') || 'No conversation available'
+    // Generate reports for each requested test
+    const reports = []
+    
+    for (const testType of requestedReports || []) {
+      const { text: reportContent } = await generateText({
+        model: openai('gpt-4o-mini'),
+        system: `You are a professional medical report generator. Generate highly realistic, test-specific reports that follow medical formatting.
 
-    // Dynamic system prompt based on specific test name
-    const getReportTypePrompt = (reportType: string, specificTestName: string) => {
-      const baseInfo = `
-      Patient Information:
-      - Name: ${patient_info?.name || 'Patient'}
-      - Age: ${patient_info?.age || 'Unknown'}
-      - Gender: ${patient_info?.gender || 'Unknown'}
-      - Medical History: ${patient_info?.medicalHistory || patient_info?.medical_history || 'Not specified'}
-      - Past Medical History: ${patient_info?.pastMedicalHistory || 'Not specified'}
-      - Family History: ${patient_info?.familyHistory || 'Not specified'}
-      - Social History: ${patient_info?.socialHistory || 'Not specified'}
-      - Medications: ${patient_info?.medications || 'Not specified'}
-      - Allergies: ${patient_info?.allergies || 'None known'}
-      - Chief Complaint: ${patient_info?.chiefComplaint || 'Not specified'}
-      - Present Illness: ${patient_info?.presentIllness || 'Not specified'}
-      - Symptoms: ${JSON.stringify(patient_info?.symptoms || [])}
-      - Vitals: ${JSON.stringify(patient_info?.vitals || {})}
-      - Physical Exam: ${patient_info?.physicalExam || 'Not performed'}
+Patient Information:
+- Name: ${patientInfo?.name || 'Patient'}
+- Age: ${patientInfo?.age || 'Unknown'}
+- Gender: ${patientInfo?.gender || 'Unknown'}
+- Chief Complaint: ${currentCase?.chiefComplaint || 'Not specified'}
+- Symptoms: ${(currentCase?.symptoms || []).join(', ')}
 
-      Conversation Context:
-      ${conversationText}
-      
-      ${conversation_summary ? `Conversation Summary:\n${conversation_summary}` : ''}
-      
-      Doctor's Clinical Reasoning:
-      ${doctor_thought_context || 'Not available'}
-      
-      ${case_context ? `
-      Case Context:
-      - Current Symptoms: ${JSON.stringify(case_context.current_symptoms || [])}
-      - Chief Complaint: ${case_context.chief_complaint || 'Not specified'}
-      - Clinical Impression: ${case_context.clinical_impression || 'Not specified'}
-      - Differential Diagnosis: ${JSON.stringify(case_context.differential_diagnosis || [])}
-      - Urgency Level: ${case_context.urgency_level || 'Not specified'}
-      ` : ''}
-      
-      Specific Test Requested: ${specific_test_name || test_type || 'Not specified'}
-      `;
-
-      // Generate test-specific report based on the exact test name
-      return `You are a professional medical report generator. 
-Generate highly realistic, test-specific reports that follow medical formatting.
-Do NOT provide general clinical recommendations unless explicitly part of the test.
-The report must simulate what would appear in a real medical report for the test type.
-
-${baseInfo}
-
-Generate a medical report for: **${specificTestName || reportType}**
+Generate a medical report for: **${testType}**
 
 Follow this structure:
 - **Report Title** (e.g., "ELECTROCARDIOGRAM (ECG) REPORT")
 - **Patient Details** (name, age, gender, date)
 - **Examination Type**
-- **Technique** (if imaging)
 - **Findings**
 - **Impression / Interpretation**
 - **Remarks** (if applicable)
-- **Signature Section** (e.g., "— Generated by AI Diagnostic Module")
 
 Ensure:
 - ECG reports contain wave interpretations (e.g., "Sinus tachycardia, ST depression in V4-V6")
-- MRI reports describe anatomical findings (e.g., "No evidence of acute infarct, mild periventricular ischemic changes")
 - Blood Test reports contain parameter tables (e.g., "Hemoglobin: 13.5 g/dL — Normal")
 - X-ray reports describe radiological findings (e.g., "No pneumothorax, mild cardiomegaly")
-- Ultrasound reports describe organ condition (e.g., "Liver mildly enlarged, homogeneous echotexture")
-- CT reports include technical details and diagnostic impressions.
-- PFT reports include spirometry values and lung volumes
-- Lab reports include specific values with reference ranges
+- Use proper medical terminology and formatting.
+- Use markdown formatting with **bold** for important findings and measurements.
 
-Generate realistic test results based on the patient's symptoms and clinical context.
-Use proper medical terminology and formatting.
-Use markdown formatting with **bold** for important findings and measurements.`;
-    };
+Generate realistic test results based on the patient's symptoms and clinical context.`,
+        prompt: `Generate a comprehensive medical report for ${testType} based on the patient's clinical presentation.`,
+        maxTokens: 1000,
+        temperature: 0.7,
+      })
 
-    const systemPrompt = getReportTypePrompt(requested_report_type || 'clinical', specific_test_name);
-
-    const { text: reportContent } = await generateText({
-      model: openai('gpt-4o-mini'),
-      system: systemPrompt,
-      prompt: `Generate a comprehensive medical report based on the provided conversation and patient information. 
-
-      CRITICAL: Provide specific, detailed clinical assessments. Do NOT use generic phrases like "pending further evaluation" or "assessment pending". Instead, give concrete clinical impressions, specific differential diagnoses, and actionable treatment recommendations based on the conversation context and patient information.`,
-      maxTokens: 1000,
-      temperature: 0.7,
-    })
-
-    // Parse the generated report to extract structured data
-    const reportData = parseMedicalReport(reportContent, patient_info, requested_report_type)
-
-    // Add report to patient context if patientId is provided
-    if (patientId) {
-      try {
-        await contextManager.addReport(
-          patientId,
-          specific_test_name || test_type || requested_report_type,
-          reportData,
-          reportContent
-        )
-        console.log('✅ [GENERATE REPORT API] Report added to patient context')
-      } catch (contextError) {
-        console.error('⚠️ [GENERATE REPORT API] Error adding to context:', contextError)
-        // Continue with report generation even if context fails
-      }
+      // Parse the generated report to extract structured data
+      const reportData = parseMedicalReport(reportContent, patientInfo, testType)
+      reports.push(reportData)
     }
 
     console.log('✅ [GENERATE REPORT API] Report generated successfully')
 
     return NextResponse.json({
       success: true,
-      report: reportData
+      reports: reports
     })
 
   } catch (error) {
@@ -175,12 +98,11 @@ function parseMedicalReport(content: string, patientInfo: any, reportType: strin
     const lowerLine = line.toLowerCase()
     
     // Check for section headers
-    if (lowerLine.includes('chief complaint') || lowerLine.includes('history of present illness') || 
-        lowerLine.includes('physical examination') || lowerLine.includes('findings') || 
-        lowerLine.includes('results') || lowerLine.includes('symptoms')) {
+    if (lowerLine.includes('findings') || lowerLine.includes('results') || 
+        lowerLine.includes('examination') || lowerLine.includes('technique')) {
       currentSection = 'findings'
     } else if (lowerLine.includes('assessment') || lowerLine.includes('impression') || 
-               lowerLine.includes('diagnosis') || lowerLine.includes('clinical impression')) {
+               lowerLine.includes('diagnosis') || lowerLine.includes('interpretation')) {
       currentSection = 'impression'
     } else if (lowerLine.includes('plan') || lowerLine.includes('recommendation') || 
                lowerLine.includes('follow-up') || lowerLine.includes('treatment')) {
@@ -220,15 +142,10 @@ function parseMedicalReport(content: string, patientInfo: any, reportType: strin
     }
   }
 
-          return {
-            report_type: reportType || 'Clinical Summary',
-            patient_name: patientInfo?.name || 'Patient',
-            age: patientInfo?.age || 'Unknown',
-            gender: patientInfo?.gender || 'Unknown',
-            findings: findings.trim() || 'No specific findings documented',
-            impression: impression.trim() || 'Based on the clinical presentation and examination findings, a comprehensive assessment has been made with specific diagnostic considerations and treatment recommendations.',
-            recommendations: recommendations.trim() || 'Continue current management plan with specific follow-up recommendations',
-            generated_at: new Date().toISOString(),
-            raw_content: content
-          }
+  return {
+    type: reportType,
+    summary: impression.trim() || 'Clinical assessment completed',
+    fullReport: content,
+    timestamp: new Date().toISOString()
+  }
 }

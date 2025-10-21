@@ -1,0 +1,275 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+
+export interface Report {
+  type: string;
+  summary: string;
+  fullReport?: string;
+  timestamp: string;
+}
+
+export interface ShadowCycle {
+  cycleId: string;
+  timestamp: string;
+  doctorQuestion: string;
+  doctorThought: string;
+  doctorDifferentialDiagnosis: string;
+  patientResponse: string;
+  postResponseDifferentialDiagnosis: string;
+  reports: Report[];
+  reportsError?: string;
+}
+
+// New replay mode state structure
+export interface ReplayState {
+  id: string;
+  stateNumber: number;
+  timestamp: string;
+  type: 'doctor-question' | 'patient-response';
+  
+  // Doctor Question State (State 1, 3, 5, etc.)
+  doctorQuestion?: string;
+  doctorThought?: string;
+  doctorDifferentialDiagnosis?: any[];
+  
+  // Patient Response State (State 2, 4, 6, etc.)
+  patientResponse?: string;
+  postResponseDifferentialDiagnosis?: any[];
+  
+  // Reports generated in this specific state
+  reports: Report[];
+  
+  // Navigation state
+  canGoBack: boolean;
+  canGoForward: boolean;
+}
+
+export interface ShadowStateFrame {
+  id: string;
+  type: "doctor-turn";
+  timestamp: string;
+  doctorQuestion: string;
+  doctorThought: string;
+  patientResponse: string;
+  differentialDiagnosis: any[];
+  postResponseDifferentialDiagnosis: any[];
+  generatedReports: Report[];
+}
+
+interface ShadowModeStore {
+  // Timeline state
+  currentStep: number;
+  states: ShadowCycle[];
+  liveMode: boolean;
+  isAdvancing: boolean;
+  
+  // Report confirmation flow
+  pendingRecommendedTests: string[] | null;
+  pendingFrame: Omit<ShadowCycle, 'reports'> | null;
+  
+  // Report cache (persistent across cycles)
+  reportCache: Record<string, Report>;
+  
+  // Replay mode state
+  replayMode: boolean;
+  replayStates: ReplayState[];
+  currentReplayStep: number;
+  isReplayMode: boolean;
+  
+  // Actions
+  addState: (frame: ShadowCycle) => void;
+  next: () => void;
+  prev: () => void;
+  reset: () => void;
+  setLiveMode: (mode: boolean) => void;
+  setIsAdvancing: (advancing: boolean) => void;
+  setPendingRecommendedTests: (tests: string[] | null, frame: Omit<ShadowCycle, 'reports'> | null) => void;
+  setPendingFrame: (frame: Omit<ShadowCycle, 'reports'> | null) => void;
+  addReportToCache: (report: Report) => void;
+  getReportFromCache: (type: string) => Report | null;
+  setReportInCache: (report: Report) => void;
+  getAllReports: () => Report[];
+  clearPending: () => void;
+  
+  // Replay mode actions
+  startReplayMode: () => void;
+  exitReplayMode: () => void;
+  addReplayState: (state: ReplayState) => void;
+  nextReplayState: () => void;
+  prevReplayState: () => void;
+  getCurrentReplayState: () => ReplayState | null;
+  getCurrentStateReports: () => Report[];
+}
+
+export const useShadowModeStore = create<ShadowModeStore>()(
+  persist(
+    (set, get) => ({
+      // Initial state
+      currentStep: 0,
+      states: [],
+      liveMode: true,
+      isAdvancing: false,
+      pendingRecommendedTests: null,
+      pendingFrame: null,
+      reportCache: {},
+      
+      // Replay mode initial state
+      replayMode: false,
+      replayStates: [],
+      currentReplayStep: 0,
+      isReplayMode: false,
+
+      // Actions
+      addState: (frame: ShadowCycle) => {
+        set((state) => ({
+          states: [...state.states, frame],
+          currentStep: state.states.length, // Move to the new state
+        }));
+      },
+
+      next: () => {
+        set((state) => ({
+          currentStep: Math.min(state.currentStep + 1, state.states.length),
+        }));
+      },
+
+      prev: () => {
+        set((state) => ({
+          currentStep: Math.max(state.currentStep - 1, 0),
+        }));
+      },
+
+      reset: () => {
+        set({
+          currentStep: 0,
+          states: [],
+          liveMode: true,
+          isAdvancing: false,
+          pendingRecommendedTests: null,
+          pendingFrame: null,
+          reportCache: {},
+        });
+      },
+
+      setLiveMode: (mode: boolean) => {
+        set({ liveMode: mode });
+      },
+
+      setIsAdvancing: (advancing: boolean) => {
+        set({ isAdvancing: advancing });
+      },
+
+      setPendingRecommendedTests: (tests: string[] | null, frame: Omit<ShadowCycle, 'reports'> | null) => {
+        set({ 
+          pendingRecommendedTests: tests,
+          pendingFrame: frame
+        });
+      },
+
+      setPendingFrame: (frame: Omit<ShadowCycle, 'reports'> | null) => {
+        set({ pendingFrame: frame });
+      },
+
+      addReportToCache: (report: Report) => {
+        set((state) => ({
+          reportCache: {
+            ...state.reportCache,
+            [report.type]: report
+          }
+        }));
+      },
+
+      getReportFromCache: (type: string) => {
+        return get().reportCache[type] || null;
+      },
+
+      setReportInCache: (report: Report) => {
+        set((state) => ({
+          reportCache: {
+            ...state.reportCache,
+            [report.type]: report
+          }
+        }));
+      },
+
+      getAllReports: () => {
+        return Object.values(get().reportCache);
+      },
+
+      clearPending: () => {
+        set({
+          pendingRecommendedTests: null,
+          pendingFrame: null
+        });
+      },
+
+      // Replay mode actions
+      startReplayMode: () => {
+        set({
+          isReplayMode: true,
+          replayMode: true,
+          currentReplayStep: 0,
+          replayStates: []
+        });
+      },
+
+      exitReplayMode: () => {
+        set({
+          isReplayMode: false,
+          replayMode: false,
+          currentReplayStep: 0,
+          replayStates: []
+        });
+      },
+
+      addReplayState: (state: ReplayState) => {
+        set((currentState) => {
+          const newStates = [...currentState.replayStates, state];
+          return {
+            replayStates: newStates,
+            currentReplayStep: newStates.length - 1
+          };
+        });
+      },
+
+      nextReplayState: () => {
+        set((state) => ({
+          currentReplayStep: Math.min(state.currentReplayStep + 1, state.replayStates.length - 1)
+        }));
+      },
+
+      prevReplayState: () => {
+        set((state) => ({
+          currentReplayStep: Math.max(state.currentReplayStep - 1, 0)
+        }));
+      },
+
+      getCurrentReplayState: () => {
+        const state = get();
+        return state.replayStates[state.currentReplayStep] || null;
+      },
+
+      getCurrentStateReports: () => {
+        const state = get();
+        const currentState = state.replayStates[state.currentReplayStep];
+        return currentState ? currentState.reports : [];
+      },
+    }),
+    {
+      name: 'shadow-mode-store',
+      partialize: (state) => ({
+        currentStep: state.currentStep,
+        states: state.states,
+        liveMode: state.liveMode,
+        reportCache: state.reportCache,
+        replayMode: state.replayMode,
+        replayStates: state.replayStates,
+        currentReplayStep: state.currentReplayStep,
+        isReplayMode: state.isReplayMode,
+        // Don't persist pending state - it should be temporary
+        // pendingRecommendedTests: state.pendingRecommendedTests,
+        // pendingFrame: state.pendingFrame,
+      }),
+    }
+  )
+);

@@ -56,6 +56,9 @@ class ReportDetectionService {
       { pattern: /\b(?:pulmonary|lung)\s+function\s+test\b/i, type: 'Pulmonary Function Test' },
       { pattern: /\bpulmonary\s+function\s+tests\b/i, type: 'Pulmonary Function Tests' },
       { pattern: /\b(?:cardiac|stress)\s+test\b/i, type: 'Cardiac Stress Test' },
+      { pattern: /\b(?:cardiac\s+)?troponin\b/i, type: 'Cardiac Troponin' },
+      { pattern: /\bcardiac\s+biomarkers\b/i, type: 'Cardiac Biomarkers' },
+      { pattern: /\bcardiac\s+enzymes\b/i, type: 'Cardiac Enzymes' },
       { pattern: /\b(?:allergy|skin)\s+test\b/i, type: 'Allergy Test' },
     ],
     other: [
@@ -75,6 +78,7 @@ class ReportDetectionService {
     /\b(?:important\s+to|essential\s+to|necessary\s+to)\b/i,
     /\b(?:guide\s+further|further\s+evaluation)\b/i,
     /\b(?:thorough\s+workup|comprehensive\s+workup)\b/i,
+    /suggestedtests?:/i, // Add this for the new format
   ];
 
   /**

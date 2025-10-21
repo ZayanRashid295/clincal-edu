@@ -9,7 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Loader2, AlertCircle } from "lucide-react";
+import { ArrowLeft, Loader2, AlertCircle, Play } from "lucide-react";
 import { MedicalCase, LearningSession } from "@/shared/types/learning.types";
 import { learningService } from "@/shared/services/learning/learning.service";
 import { sampleCases } from "@/shared/data/sample-cases";
@@ -18,6 +18,9 @@ import { EnhancedLearningInterface } from "@/components/enhanced-learning-interf
 import { useAuth } from "@/shared/contexts/auth-context";
 import { useShadowModeState } from "@/shared/hooks/useShadowModeState";
 import CaseCompletionPopup from "./case-completion-popup";
+import { useShadowModeStore } from "@/shared/state/shadowModeStore";
+import { advanceState } from "@/shared/state/advanceState";
+import ReplayModeInterface from "./replay-mode-interface";
 
 interface ShadowModeContentProps {
   isFullScreen?: boolean;
@@ -65,9 +68,23 @@ export default function ShadowModeContent({
   const [nurseReportData, setNurseReportData] = useState<any>(null);
   const [isGeneratingNurseReport, setIsGeneratingNurseReport] = useState(false);
   
+  // Replay mode state
+  const [showReplayMode, setShowReplayMode] = useState(false);
+  const [isStartingSimulation, setIsStartingSimulation] = useState(false);
+  const [replayModeEnabled, setReplayModeEnabled] = useState(false);
+  
   // Popup state for incomplete case handling
   const [showIncompleteCasePopup, setShowIncompleteCasePopup] = useState(false);
   const [incompleteCaseData, setIncompleteCaseData] = useState<{ case: MedicalCase | null; session: LearningSession | null }>({ case: null, session: null });
+  
+  // Shadow mode store for replay functionality
+  const { 
+    startReplayMode, 
+    exitReplayMode, 
+    addReplayState, 
+    isReplayMode,
+    replayStates 
+  } = useShadowModeStore();
   
   // Case loading state
   const [allCases, setAllCases] = useState<MedicalCase[]>([]);
@@ -100,6 +117,22 @@ export default function ShadowModeContent({
     setError(null);
 
     try {
+      // Clear all shadow mode store data when starting a new case
+      const { reset } = useShadowModeStore.getState();
+      reset();
+      
+      // Clear localStorage reports for this case
+      if (typeof window !== "undefined") {
+        const storageKey = `shadowModeReports_${caseId}`;
+        localStorage.removeItem(storageKey);
+        // Also clear any other case-specific localStorage data
+        Object.keys(localStorage).forEach(key => {
+          if (key.startsWith('shadowModeReports_') && key !== storageKey) {
+            localStorage.removeItem(key);
+          }
+        });
+      }
+      
       let medicalCase: MedicalCase;
       
       if (isAuthenticated && user) {
@@ -140,6 +173,10 @@ export default function ShadowModeContent({
   };
 
   const handleBackToSelection = () => {
+    // Clear shadow mode store when going back to selection
+    const { reset } = useShadowModeStore.getState();
+    reset();
+    
     setViewMode("selection");
     setSelectedCase(null);
     setCurrentSession(null);
@@ -147,6 +184,129 @@ export default function ShadowModeContent({
 
   const handleSessionUpdate = (session: LearningSession) => {
     setCurrentSession(session);
+  };
+
+  // Start simulation function
+  const handleStartSimulation = async () => {
+    if (!selectedCase || !currentSession) return;
+    
+    setIsStartingSimulation(true);
+    try {
+      // Start replay mode
+      startReplayMode();
+      
+      // Generate the first state (Doctor Question)
+      await generateReplayStates(selectedCase, currentSession);
+      
+      setShowReplayMode(true);
+    } catch (error) {
+      console.error("Error starting simulation:", error);
+      setError("Failed to start simulation");
+    } finally {
+      setIsStartingSimulation(false);
+    }
+  };
+
+  // Generate replay states function
+  const generateReplayStates = async (caseData: MedicalCase, session: LearningSession) => {
+    try {
+      // State 1: Doctor Question + Doctor Thought + Differential Diagnosis
+      const { question: doctorQuestion } = await fetch("/api/learning/doctor-question", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          currentCase: caseData, 
+          patientInfo: session.patientProfile,
+          reports: []
+        })
+      }).then(res => res.json());
+
+      const { thought: doctorThought } = await fetch("/api/learning/doctor-thought", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentCase: caseData,
+          patientInfo: session.patientProfile,
+          conversation: [],
+          instruction: "Generate exactly 2 lines of focused clinical reasoning that synthesizes all available patient data.",
+          reports: []
+        })
+      }).then(res => res.json());
+
+      const { diagnosis: doctorDifferentialDiagnosis } = await fetch("/api/learning/differential-diagnosis", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentCase: caseData,
+          doctorQuestion,
+          doctorThought,
+          reports: []
+        })
+      }).then(res => res.json());
+
+      // Add State 1
+      const state1 = {
+        id: `state-1-${Date.now()}`,
+        stateNumber: 1,
+        timestamp: new Date().toISOString(),
+        type: 'doctor-question' as const,
+        doctorQuestion,
+        doctorThought,
+        doctorDifferentialDiagnosis,
+        reports: [],
+        canGoBack: false,
+        canGoForward: true
+      };
+      addReplayState(state1);
+
+      // State 2: Patient Response + Post-Response Differential Diagnosis
+      const { response: patientResponse } = await fetch("/api/learning/patient-response", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: doctorQuestion,
+          context: {
+            disease: caseData.disease,
+            symptoms: caseData.symptoms || [],
+            patientProfile: caseData.patientProfile || {}
+          },
+          currentCase: caseData
+        })
+      }).then(res => res.json());
+
+      const { diagnosis: postResponseDifferentialDiagnosis } = await fetch("/api/learning/differential-diagnosis", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentCase: caseData,
+          doctorQuestion,
+          doctorThought,
+          patientResponse,
+          reports: []
+        })
+      }).then(res => res.json());
+
+      // Add State 2
+      const state2 = {
+        id: `state-2-${Date.now()}`,
+        stateNumber: 2,
+        timestamp: new Date().toISOString(),
+        type: 'patient-response' as const,
+        patientResponse,
+        postResponseDifferentialDiagnosis,
+        reports: [],
+        canGoBack: true,
+        canGoForward: true
+      };
+      addReplayState(state2);
+
+      // Continue with more states as needed...
+      // For now, we'll generate a few more states to demonstrate the flow
+      
+    } catch (error) {
+      console.error("Error generating replay states:", error);
+      throw error;
+    }
   };
 
   // Handle continuing with previous incomplete case
@@ -165,6 +325,20 @@ export default function ShadowModeContent({
   const handleStartNewCase = () => {
     // Clear any existing incomplete case data
     clearShadowModeState();
+    
+    // Also clear shadow mode store data
+    const { reset } = useShadowModeStore.getState();
+    reset();
+    
+    // Clear all localStorage reports
+    if (typeof window !== "undefined") {
+      Object.keys(localStorage).forEach(key => {
+        if (key.startsWith('shadowModeReports_')) {
+          localStorage.removeItem(key);
+        }
+      });
+    }
+    
     setShowIncompleteCasePopup(false);
     // Stay on landing page to allow user to select a new case
   };
@@ -355,6 +529,18 @@ export default function ShadowModeContent({
     });
   }, [viewMode, selectedCase, currentSession, showIncompleteCasePopup, hasIncompleteCase]);
 
+
+  // Render replay mode if active
+  if (showReplayMode && isReplayMode) {
+    return (
+      <ReplayModeInterface 
+        onExitReplay={() => {
+          setShowReplayMode(false);
+          exitReplayMode();
+        }}
+      />
+    );
+  }
 
   // Render learning interface if case is selected
   if (viewMode === "learning" && selectedCase && currentSession) {

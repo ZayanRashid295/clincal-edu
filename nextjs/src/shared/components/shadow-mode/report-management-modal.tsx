@@ -103,8 +103,20 @@ export const ReportManagementModal: React.FC<ReportManagementModalProps> = ({
     if (medicalReport && !isGeneratingReport) {
       const newReport: Report = {
         id: `report-${Date.now()}`,
-        reportType: medicalReport.report_type || "Clinical Summary",
-        reportContent: medicalReport,
+        reportType: medicalReport.report_type || medicalReport.type || "Clinical Summary",
+        reportContent: {
+          // Handle both old and new formats
+          findings: medicalReport.findings || medicalReport.summary || medicalReport.fullReport || 'No findings available',
+          impression: medicalReport.impression || medicalReport.summary || 'No impression available',
+          recommendations: medicalReport.recommendations || 'Follow-up as clinically indicated',
+          report_type: medicalReport.report_type || medicalReport.type || "Clinical Summary",
+          generated_at: medicalReport.generated_at || medicalReport.timestamp || new Date().toISOString(),
+          // New format fields
+          type: medicalReport.type,
+          summary: medicalReport.summary,
+          fullReport: medicalReport.fullReport,
+          timestamp: medicalReport.timestamp
+        },
         patientInfo: patientInfo,
         timestamp: new Date().toISOString(),
       };

@@ -22,18 +22,19 @@ import { SmartReportPopup } from "@/shared/components/shadow-mode/smart-report-p
 import { AnimatedReportCards } from "@/shared/components/shadow-mode/animated-report-cards";
 import { reportDetectionService, type DetectedTest } from "@/lib/report-detection-service";
 import { parallelReportGenerationService, type ReportGenerationResult, type GenerationProgress } from "@/lib/parallel-report-generation-service";
-import { contextManager } from "@/lib/context-manager";
 import { duplicateTestPreventionService } from "@/lib/duplicate-test-prevention-service";
 import { 
   differentialDiagnosisService,
   type DifferentialDiagnosisItem,
 } from "@/shared/services/learning/differential-diagnosis.service";
+import { useShadowModeStore } from "@/shared/state/shadowModeStore";
 import {
   conversationTerminationService,
   type TerminationDecision,
 } from "@/shared/services/learning/conversation-termination.service";
 import {
   ArrowLeft,
+  ChevronLeft,
   Play,
   Pause,
   MessageCircle,
@@ -116,6 +117,88 @@ export function EnhancedLearningInterface({
   // AI Supervisor state
   const [aiSupervisorEnabled, setAiSupervisorEnabled] = useState<boolean>(true);
   const [supervisorInterventions, setSupervisorInterventions] = useState<any[]>([]);
+
+  // Handle suggested tests from JSON response
+  const handleSuggestedTestsFromJSON = async (
+    suggestedTests: string,
+    conversationHistory: any[],
+    doctorThought: string
+  ) => {
+    try {
+      console.log("🔍 [JSON TEST HANDLER] Processing suggested tests:", suggestedTests);
+      
+      // Parse comma-separated test names
+      const testNames = suggestedTests
+        .split(',')
+        .map(test => test.trim())
+        .filter(test => test && test !== "None" && test !== "");
+      
+      console.log("🔍 [JSON TEST HANDLER] Parsed test names:", testNames);
+      
+      if (testNames.length === 0) {
+        console.log("🔍 [JSON TEST HANDLER] No valid test names found");
+        return;
+      }
+      
+      // Get patient ID for duplicate checking
+      const patientId = session?.caseId || medicalCase?.id || `patient-${Date.now()}`;
+      
+      // Check for duplicates and filter out already available tests
+      const filteredTests: DetectedTest[] = [];
+      const duplicateNotes: string[] = [];
+      
+      for (const testName of testNames) {
+        try {
+          const duplicateCheck = await duplicateTestPreventionService.checkForDuplicate({
+            testType: testName,
+            patientId,
+            specificTestName: testName
+          });
+          
+          if (duplicateCheck.isDuplicate) {
+            console.log(`🚫 [DUPLICATE PREVENTION] Preventing duplicate ${testName} request`);
+            duplicateNotes.push(duplicateCheck.systemNote || `[SYSTEM NOTE: ${testName} report already available in patient records.]`);
+          } else {
+            console.log(`✅ [DUPLICATE PREVENTION] ${testName} is available for generation`);
+            filteredTests.push({
+              type: testName,
+              category: 'other' as const,
+              confidence: 0.9, // High confidence since it came from doctor's thought
+              originalText: `Suggested by doctor's clinical reasoning`
+            });
+          }
+        } catch (error) {
+          console.error(`❌ [DUPLICATE PREVENTION] Error checking ${testName}:`, error);
+          // If duplicate check fails, allow the test to proceed
+          filteredTests.push({
+            type: testName,
+            category: 'other' as const,
+            confidence: 0.9,
+            originalText: `Suggested by doctor's clinical reasoning`
+          });
+        }
+      }
+      
+      if (filteredTests.length > 0) {
+        console.log("🔍 [JSON TEST HANDLER] ✅ Filtered tests ready for generation:", filteredTests);
+        
+        // Set the doctor's thought for the popup
+        setCurrentDoctorThought(doctorThought);
+        
+        // Show smart popup for user selection instead of auto-generating
+        console.log("🔍 [JSON TEST HANDLER] Showing smart popup for user selection");
+        setDetectedTests(filteredTests);
+        setShowSmartReportPopup(true);
+        setConversationPaused(true);
+        console.log("🔍 [JSON TEST HANDLER] Popup state set - should show popup now");
+      } else {
+        console.log("🔍 [JSON TEST HANDLER] All suggested tests were duplicates or filtered out");
+      }
+      
+    } catch (error) {
+      console.error("❌ [JSON TEST HANDLER] Error processing suggested tests:", error);
+    }
+  };
   
   // Nurse Report state
   const [nurseReportData, setNurseReportData] = useState<any>(null);
@@ -137,16 +220,89 @@ export function EnhancedLearningInterface({
   const [showSmartReportPopup, setShowSmartReportPopup] = useState(false);
   const [detectedTests, setDetectedTests] = useState<DetectedTest[]>([]);
   const [currentDoctorThought, setCurrentDoctorThought] = useState<string>('');
-  const [generatedReports, setGeneratedReports] = useState<any[]>([]);
   const [isGeneratingMultipleReports, setIsGeneratingMultipleReports] = useState(false);
   const [generationProgress, setGenerationProgress] = useState<GenerationProgress>({ completed: 0, total: 0 });
   const [showGeneratedReports, setShowGeneratedReports] = useState(false);
   const [autoApproveReports, setAutoApproveReports] = useState(false); // Debug toggle
+  
+  // Replay mode state
+  const [showReplayControls, setShowReplayControls] = useState(false);
+
+  // Shadow mode store for reports and replay
+  const { 
+    getAllReports, 
+    addReportToCache, 
+    startReplayMode, 
+    exitReplayMode, 
+    addReplayState, 
+    isReplayMode,
+    replayStates,
+    currentReplayStep,
+    nextReplayState,
+    prevReplayState,
+    getCurrentReplayState,
+    getCurrentStateReports
+  } = useShadowModeStore();
 
   // Debug: Monitor state changes
   useEffect(() => {
     console.log("🔍 [STATE DEBUG] showSmartReportPopup changed:", showSmartReportPopup);
   }, [showSmartReportPopup]);
+
+  // Generate replay states from conversation history
+  const generateReplayStatesFromConversation = async () => {
+    try {
+      startReplayMode();
+      
+      // Process conversation history to create replay states
+      const conversation = session.conversation || [];
+      let stateNumber = 1;
+      
+      for (let i = 0; i < conversation.length; i += 2) {
+        const doctorMessage = conversation[i];
+        const patientMessage = conversation[i + 1];
+        
+        if (doctorMessage && doctorMessage.role === 'doctor') {
+          // State: Doctor Question + Thought + Differential Diagnosis
+          const state = {
+            id: `state-${stateNumber}-${Date.now()}`,
+            stateNumber,
+            timestamp: new Date().toISOString(),
+            type: 'doctor-question' as const,
+            doctorQuestion: doctorMessage.content,
+            doctorThought: doctorThoughts[Math.floor(i/2)]?.thought || "Clinical reasoning completed",
+            doctorDifferentialDiagnosis: differentialDiagnosis,
+            reports: [],
+            canGoBack: stateNumber > 1,
+            canGoForward: i + 2 < conversation.length
+          };
+          addReplayState(state);
+          stateNumber++;
+        }
+        
+        if (patientMessage && patientMessage.role === 'patient') {
+          // State: Patient Response + Post-Response Differential Diagnosis
+          const state = {
+            id: `state-${stateNumber}-${Date.now()}`,
+            stateNumber,
+            timestamp: new Date().toISOString(),
+            type: 'patient-response' as const,
+            patientResponse: patientMessage.content,
+            postResponseDifferentialDiagnosis: differentialDiagnosis,
+            reports: [],
+            canGoBack: stateNumber > 1,
+            canGoForward: i + 2 < conversation.length
+          };
+          addReplayState(state);
+          stateNumber++;
+        }
+      }
+      
+      setShowReplayControls(true);
+    } catch (error) {
+      console.error("Error generating replay states:", error);
+    }
+  };
 
   useEffect(() => {
     console.log("🔍 [STATE DEBUG] detectedTests changed:", detectedTests.length, detectedTests);
@@ -230,20 +386,17 @@ export function EnhancedLearningInterface({
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          conversation: session.conversation || [],
-          patient_info: {
+          requestedReports: [reportType],
+          currentCase: {
+            chiefComplaint: propMedicalCase.chiefComplaint || 'Not specified',
+            symptoms: propMedicalCase.symptoms || [],
+            disease: propMedicalCase.disease || 'Unknown'
+          },
+          patientInfo: {
             name: propMedicalCase.patientProfile?.name || propMedicalCase?.patientProfile?.name || 'Patient',
             age: propMedicalCase.patientProfile?.age || propMedicalCase?.age || 45,
-            gender: propMedicalCase.patientProfile?.gender || propMedicalCase?.gender || 'Unknown',
-            medical_history: propMedicalCase.history || propMedicalCase?.history || 'Not specified',
-            vitals: propMedicalCase.vitalSigns || propMedicalCase?.vitalSigns || {
-              bp: "120/80 mmHg",
-              pulse: "72 bpm",
-              temperature: "98.6°F"
-            }
-          },
-          requested_report_type: reportType,
-          patientId: session?.caseId || propMedicalCase?.id || `patient-${Date.now()}`
+            gender: propMedicalCase.patientProfile?.gender || propMedicalCase?.gender || 'Unknown'
+          }
         }),
       });
 
@@ -252,8 +405,17 @@ export function EnhancedLearningInterface({
       }
 
       const data = await response.json();
-      if (data.success) {
-        setMedicalReport(data.report);
+      if (data.success && data.reports && data.reports.length > 0) {
+        // Use the first report from the new API format
+        const report = data.reports[0];
+        setMedicalReport({
+          report_type: report.type,
+          findings: report.summary,
+          impression: report.summary,
+          recommendations: 'Follow-up as clinically indicated',
+          generated_at: report.timestamp,
+          raw_content: report.fullReport || report.summary
+        });
         setShowMedicalReportModal(true);
       } else {
         throw new Error(data.error || "Failed to generate report");
@@ -688,56 +850,6 @@ export function EnhancedLearningInterface({
     }
   };
 
-  // Helper function to handle streaming responses
-  const handleStreamingResponse = async (url: string, body: any, onChunk: (chunk: string) => void, onComplete: (fullText: string) => void) => {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12000); // 12 second timeout for individual streams
-
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const reader = response.body?.getReader();
-      if (!reader) {
-        throw new Error('No response body');
-      }
-
-      const decoder = new TextDecoder();
-      let fullText = '';
-
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          const chunk = decoder.decode(value, { stream: true });
-          fullText += chunk;
-          onChunk(chunk);
-        }
-      } finally {
-        reader.releaseLock();
-      }
-
-      onComplete(fullText);
-      return fullText;
-    } catch (error) {
-      clearTimeout(timeoutId);
-      if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error('Streaming timeout');
-      }
-      throw error;
-    }
-  };
   
   // Enhanced simulation states - using real conversation data
   const [messages, setMessages] = useState<
@@ -978,10 +1090,22 @@ export function EnhancedLearningInterface({
             "Content-Type": "application/json",
           },
         body: JSON.stringify({ 
-          context, 
-          conversation: [],
-          medicalReport: medicalReport || null,
-          generatedReports: generatedReports.length > 0 ? generatedReports : null
+          currentCase: {
+            chiefComplaint: medicalCase?.chiefComplaint || 'Not specified',
+            symptoms: medicalCase?.symptoms || [],
+            disease: medicalCase?.disease || session.disease
+          },
+          patientInfo: {
+            name: session.patientProfile?.name || 'Patient',
+            age: session.patientProfile?.age || 'Unknown',
+            gender: session.patientProfile?.gender || 'Unknown'
+          },
+          reports: getAllReports().map(report => ({
+            type: report.type,
+            summary: report.summary,
+            fullReport: report.fullReport || report.summary
+          })),
+          conversation: session.conversation || []
         }),
         },
         doctorMessage.id,
@@ -1008,8 +1132,11 @@ export function EnhancedLearningInterface({
         onSessionUpdate(updatedSession);
         clearStreaming();
 
-        // Trigger parallel API calls after initial doctor question
-        handleParallelAPICalls(doctorMessage, [doctorMessage]);
+        // Generate doctor thought immediately after doctor question
+        generateDoctorThought("Doctor asked question", [doctorMessage]).then(() => {
+          // Trigger parallel API calls after initial doctor question (now without doctor thought)
+        handleParallelAPICalls(doctorMessage, session.conversation || []);
+        });
       }, doctorMessage.id);
     } catch (error) {
       console.error("Error starting conversation:", error);
@@ -1054,10 +1181,22 @@ export function EnhancedLearningInterface({
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ 
-            context, 
-            conversation: [],
-            medicalReport: medicalReport || null,
-            generatedReports: generatedReports.length > 0 ? generatedReports : null
+            currentCase: {
+              chiefComplaint: medicalCase?.chiefComplaint || 'Not specified',
+              symptoms: medicalCase?.symptoms || [],
+              disease: medicalCase?.disease || session.disease
+            },
+            patientInfo: {
+              name: session.patientProfile?.name || 'Patient',
+              age: session.patientProfile?.age || 'Unknown',
+              gender: session.patientProfile?.gender || 'Unknown'
+            },
+            reports: getAllReports().map(report => ({
+            type: report.type,
+            summary: report.summary,
+            fullReport: report.fullReport || report.summary
+          })),
+            conversation: session.conversation || []
           }),
         });
 
@@ -1090,8 +1229,11 @@ export function EnhancedLearningInterface({
           onSessionUpdate(updatedSession);
           clearStreaming();
           
-          // Trigger parallel API calls after doctor question
-          handleParallelAPICalls(doctorMessage, [doctorMessage]);
+          // Generate doctor thought immediately after doctor question
+          generateDoctorThought("Doctor asked question", [doctorMessage]).then(() => {
+            // Trigger parallel API calls after doctor question (now without doctor thought)
+          handleParallelAPICalls(doctorMessage, session.conversation || []);
+          });
         }, doctorMessage.id);
 
         setIsPlaying(false);
@@ -1750,11 +1892,25 @@ export function EnhancedLearningInterface({
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ 
-          context, 
-          conversation,
-          medicalReport: medicalReport || null,
-          generatedReports: generatedReports.length > 0 ? generatedReports : null,
-          patientId: consistentPatientId
+          currentCase: {
+            chiefComplaint: medicalCase?.chiefComplaint || 'Not specified',
+            symptoms: medicalCase?.symptoms || [],
+            disease: medicalCase?.disease || session.disease
+          },
+          patientInfo: {
+            name: session.patientProfile?.name || 'Patient',
+            age: session.patientProfile?.age || 'Unknown',
+            gender: session.patientProfile?.gender || 'Unknown'
+          },
+          doctorQuestion: conversation.filter(msg => msg.role === 'doctor').slice(-1)[0]?.content || '',
+          doctorThought: doctorThoughts.length > 0 ? doctorThoughts[doctorThoughts.length - 1].thought : '',
+          patientResponse: conversation.filter(msg => msg.role === 'patient').slice(-1)[0]?.content || '',
+          reports: getAllReports().map(report => ({
+            type: report.type,
+            summary: report.summary,
+            fullReport: report.fullReport || report.summary
+          })),
+          conversation: session.conversation || []
         }),
       });
       const responseTime = Date.now() - startTime;
@@ -1767,13 +1923,20 @@ export function EnhancedLearningInterface({
       const { diagnosis } = await response.json();
       console.log('✅ [DIFFERENTIAL DIAGNOSIS] Generated diagnosis:', diagnosis);
       
-      // Add API timing to each diagnosis item
-      const diagnosisWithTiming = diagnosis.map((item: any) => ({
-        ...item,
-        apiTime: responseTime
-      }));
-      setDifferentialDiagnosis(diagnosisWithTiming);
-      console.log("🔍 Updated differential diagnosis via updateDifferentialDiagnosis:", diagnosis);
+      // Ensure diagnosis is an array before mapping
+      if (Array.isArray(diagnosis)) {
+        // Add API timing to each diagnosis item
+        const diagnosisWithTiming = diagnosis.map((item: any) => ({
+          ...item,
+          apiTime: responseTime
+        }));
+        setDifferentialDiagnosis(diagnosisWithTiming);
+        console.log("🔍 Updated differential diagnosis via updateDifferentialDiagnosis:", diagnosis);
+      } else {
+        console.error("❌ [DIFFERENTIAL DIAGNOSIS] Diagnosis is not an array:", diagnosis);
+        // Set a default diagnosis if the response is invalid
+        setDifferentialDiagnosis([]);
+      }
     } catch (error) {
       console.error("Error updating differential diagnosis:", error);
       // Reset to default state on error
@@ -1850,10 +2013,22 @@ export function EnhancedLearningInterface({
             "Content-Type": "application/json",
           },
         body: JSON.stringify({ 
-          context, 
-          conversation: updatedConversation,
-          medicalReport: medicalReport || null,
-          generatedReports: generatedReports.length > 0 ? generatedReports : null
+          currentCase: {
+            chiefComplaint: medicalCase?.chiefComplaint || 'Not specified',
+            symptoms: medicalCase?.symptoms || [],
+            disease: medicalCase?.disease || session.disease
+          },
+          patientInfo: {
+            name: session.patientProfile?.name || 'Patient',
+            age: session.patientProfile?.age || 'Unknown',
+            gender: session.patientProfile?.gender || 'Unknown'
+          },
+          reports: getAllReports().map(report => ({
+            type: report.type,
+            summary: report.summary,
+            fullReport: report.fullReport || report.summary
+          })),
+          conversation: session.conversation || []
         }),
         },
         nextDoctorMessage.id,
@@ -1901,9 +2076,12 @@ export function EnhancedLearningInterface({
         onSessionUpdate(finalUpdatedSession);
         clearStreaming();
         
-        // Trigger parallel API calls after doctor question
+        // Generate doctor thought immediately after doctor question
+        generateDoctorThought("Doctor asked question", [nextDoctorMessage]).then(() => {
+          // Trigger parallel API calls after doctor question (now without doctor thought)
         console.log("🚀 About to call handleParallelAPICalls for next doctor question...");
         handleParallelAPICalls(nextDoctorMessage, [...updatedConversation, nextDoctorMessage]);
+        });
       }, nextDoctorMessage.id);
     } catch (error) {
       console.error("Error generating next doctor question:", error);
@@ -1978,7 +2156,8 @@ export function EnhancedLearningInterface({
     }
   };
 
-  // Intelligent Report Detection and Handling
+
+  // Intelligent Report Detection and Handling (legacy - for pattern matching)
   const detectAndHandleReportRecommendations = async (
     doctorThought: string,
     conversationHistory: any[]
@@ -2017,12 +2196,7 @@ export function EnhancedLearningInterface({
               console.log(`🚫 [DUPLICATE PREVENTION] Preventing duplicate ${test.type} request`);
               duplicateNotes.push(duplicateCheck.systemNote || `[SYSTEM NOTE: ${test.type} report already available in patient records.]`);
               
-              // Add system note to conversation history
-              contextManager.updateConversationHistory(patientId, {
-                role: 'system',
-                content: duplicateCheck.systemNote || `[SYSTEM NOTE: ${test.type} report already available in patient records.]`,
-                timestamp: new Date().toISOString()
-              });
+              // Note: System note added to duplicate prevention (no longer using context manager)
             } else {
               console.log(`✅ [DUPLICATE PREVENTION] ${test.type} is available for generation`);
               filteredTests.push(test);
@@ -2116,17 +2290,19 @@ export function EnhancedLearningInterface({
           doctorThoughtContext: currentDoctorThought
         }));
       
-      setGeneratedReports(successfulReports);
+      // Add reports to shadow mode store
+      successfulReports.forEach(report => {
+        const shadowModeReport = {
+          type: report.reportType,
+          summary: report.reportContent.summary || report.reportContent.findings || 'Report generated',
+          fullReport: report.reportContent.fullReport || JSON.stringify(report.reportContent),
+          timestamp: report.timestamp
+        };
+        addReportToCache(shadowModeReport);
+        console.log("📋 [SHADOW STORE] Added report to cache:", shadowModeReport.type);
+      });
       
-      // Save to localStorage
-      if (session?.caseId && successfulReports.length > 0) {
-        const storageKey = `shadowModeReports_${session.caseId}`;
-        const existingReports = typeof window !== "undefined" ? 
-          JSON.parse(localStorage.getItem(storageKey) || '[]') : [];
-        const updatedReports = [...successfulReports, ...existingReports];
-        localStorage.setItem(storageKey, JSON.stringify(updatedReports));
-        console.log("📋 Reports saved to patient info section");
-      }
+      console.log("📋 [REPORT GENERATION] Successfully generated and cached reports:", successfulReports.length);
       
     } catch (error) {
       console.error("Error generating reports:", error);
@@ -2138,7 +2314,6 @@ export function EnhancedLearningInterface({
   // Handle continue conversation after reports
   const handleContinueAfterReports = () => {
     setShowGeneratedReports(false);
-    setGeneratedReports([]);
     setConversationPaused(false);
     console.log("🔄 Conversation resumed with new report context");
   };
@@ -2181,9 +2356,13 @@ export function EnhancedLearningInterface({
             occupation: medicalCase?.occupation || "Not specified",
             },
             instruction:
-              "Generate a concise one-sentence reasoning thought (max 25 words). Focus on immediate clinical observation or next step.",
+              "Generate exactly 2 lines of focused clinical reasoning that synthesizes all available patient data (conversation history, patient info, reports). Be concise but comprehensive - think like a senior attending physician making a quick but thorough assessment.",
             medicalReport: medicalReport || null,
-            generatedReports: generatedReports.length > 0 ? generatedReports : null,
+            reports: getAllReports().map(report => ({
+              type: report.type,
+              summary: report.summary,
+              fullReport: report.fullReport || report.summary
+            })),
             patientId: consistentPatientId
           }),
         }
@@ -2193,7 +2372,9 @@ export function EnhancedLearningInterface({
         throw new Error("Failed to generate doctor thought");
       }
 
-      const { thought } = await response.json();
+      const { thought, suggestedTests, redFlags, fullResponse } = await response.json();
+      
+      console.log("🔍 [DOCTOR THOUGHT] Received response:", { thought, suggestedTests, redFlags });
       
       // Add thought to history
       const newThought = {
@@ -2218,10 +2399,13 @@ export function EnhancedLearningInterface({
         return newMap;
       });
 
-      // Intelligent Report Detection
-      console.log("🔍 [MAIN] About to call detectAndHandleReportRecommendations");
-      await detectAndHandleReportRecommendations(thought, conversationHistory);
-      console.log("🔍 [MAIN] detectAndHandleReportRecommendations completed");
+      // Handle suggested tests from JSON response
+      if (suggestedTests && suggestedTests !== "None" && suggestedTests.trim() !== "") {
+        console.log("🔍 [SUGGESTED TESTS] Found suggested tests:", suggestedTests);
+        await handleSuggestedTestsFromJSON(suggestedTests, conversationHistory, thought);
+      } else {
+        console.log("🔍 [SUGGESTED TESTS] No suggested tests found");
+      }
     } catch (error) {
       console.error("Error generating doctor thought:", error);
       setCurrentThought("Analyzing patient presentation...");
@@ -2291,27 +2475,20 @@ export function EnhancedLearningInterface({
     }
   };
 
-  // Test API connectivity
+  // Test API connectivity (simplified - no doctor thought call)
   const testAPIConnectivity = async () => {
     try {
-      const response = await fetch("/api/learning/doctor-thought", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          context: "Test connectivity",
-          conversation: [],
-          currentCase: {},
-          patientInfo: { age: "Test", gender: "Test", occupation: "Test" },
-          instruction: "Test"
-        }),
-      });
-      console.log("🔍 API Connectivity Test - Status:", response.status);
-      return response.ok;
+      // Simple connectivity test without making actual API calls
+      console.log("🔍 API Connectivity Test - Skipping actual API call to prevent duplicate doctor thought calls");
+      return true; // Assume API is available
     } catch (error) {
       console.error("🔍 API Connectivity Test - Error:", error);
       return false;
     }
   };
+
+  // Track last message that triggered API calls to prevent duplicates
+  const lastAPITriggerRef = useRef<string | null>(null);
 
   // Parallel API calls after doctor question or patient response
   const handleParallelAPICalls = async (message: ChatMessage, conversationHistory: ChatMessage[]) => {
@@ -2319,6 +2496,14 @@ export function EnhancedLearningInterface({
     console.log(`🚀 Starting parallel API calls after ${message.role} message...`);
     console.log(`📝 Message content:`, message.content);
     console.log(`📊 Conversation history length:`, conversationHistory.length);
+
+    // Prevent duplicate API calls for the same message
+    const messageKey = `${message.id}-${message.role}`;
+    if (lastAPITriggerRef.current === messageKey) {
+      console.log("BLOCKED: Duplicate API call prevented for message:", messageKey);
+      return;
+    }
+    lastAPITriggerRef.current = messageKey;
 
     // Check if conversation is paused - block API calls
     if (isPaused || conversationPaused) {
@@ -2404,155 +2589,10 @@ export function EnhancedLearningInterface({
       );
     }
 
-    // 2. Doctor Thought Generation (Optimized)
-    apiCalls.push(
-      (async () => {
-        const startTime = Date.now();
-        console.log("🧠 [DOCTOR THOUGHT] Starting optimized doctor thought generation...");
-        
-        // Add loading state immediately
-        const loadingThought = {
-          time: new Date().toLocaleTimeString("en-US", {
-            hour: "2-digit",
-            minute: "2-digit",
-            hour12: false,
-          }),
-          thought: "Analyzing case...",
-          apiTime: 0,
-          loading: true
-        };
-        setDoctorThoughts((prev) => [...prev, loadingThought]);
-        
-        // Optimize: Only send recent context (last 3 exchanges)
-        const recentConversation = conversationHistory.slice(-6);
-        
-        const requestBody = {
-          context: message.role === "doctor" ? "Doctor asked question" : "Analyzing patient response",
-          conversation: recentConversation, // Optimized: reduced context
-          currentCase: medicalCase,
-          patientInfo: {
-            age: medicalCase?.age || "Not specified",
-            gender: medicalCase?.gender || "Not specified",
-            occupation: medicalCase?.occupation || "Not specified",
-          },
-          instruction: "Generate a concise one-sentence reasoning thought (max 20 words). Focus on immediate clinical observation.",
-          medicalReport: medicalReport || null,
-          generatedReports: generatedReports.length > 0 ? generatedReports : null
-        };
-        
-        // Debug: Log when generated reports are being sent
-        if (generatedReports.length > 0) {
-          console.log("📋 [API CONTEXT] Sending generated reports to doctor thought API:", generatedReports.length);
-        }
-        
-        try {
-          
-          // Use streaming for faster perceived response
-          let streamingThought = "";
-          const responseTime = Date.now() - startTime;
-          
-          await handleStreamingResponse(
-            "/api/learning/doctor-thought/stream",
-            requestBody,
-            (chunk: string) => {
-              // Update thought in real-time as chunks arrive
-              streamingThought += chunk;
-              setDoctorThoughts((prev) => prev.map(item => 
-                item.loading ? {
-                  ...item,
-                  thought: streamingThought,
-                  apiTime: responseTime
-                } : item
-              ));
-              setCurrentThought(streamingThought);
-            },
-            (fullText: string) => {
-              // Final update when streaming is complete
-              const finalThought = {
-                time: new Date().toLocaleTimeString("en-US", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  hour12: false,
-                }),
-                thought: fullText,
-                apiTime: responseTime,
-                loading: false
-              };
-              setDoctorThoughts((prev) => prev.map(item => 
-                item.loading ? finalThought : item
-              ));
-              setCurrentThought(fullText);
-              console.log(`🧠 Doctor Thought Streaming Complete: ${responseTime}ms`);
-              
-              // Intelligent Report Detection for streaming thoughts
-              console.log("🔍 [STREAMING] About to call detectAndHandleReportRecommendations");
-              detectAndHandleReportRecommendations(fullText, conversationHistory);
-              
-              // Debug: Log generated reports context
-              if (generatedReports.length > 0) {
-                console.log("📋 [REPORT CONTEXT] Generated reports available for next API calls:", generatedReports.length);
-                generatedReports.forEach((report, index) => {
-                  console.log(`📋 [REPORT CONTEXT] Report ${index + 1}: ${report.reportType} - ${report.timestamp}`);
-                });
-              }
-            }
-          );
-          
-        } catch (error) {
-          console.error("Doctor Thought Streaming API Error:", error);
-          
-          // Try fallback to regular API
-          try {
-            console.log("🔄 Trying fallback to regular Doctor Thought API...");
-            const fallbackResponse = await fetch("/api/learning/doctor-thought", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(requestBody),
-            });
-            
-            if (fallbackResponse.ok) {
-              const { thought } = await fallbackResponse.json();
-              const fallbackThought = {
-                time: new Date().toLocaleTimeString("en-US", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  hour12: false,
-                }),
-                thought: thought,
-                apiTime: Date.now() - startTime,
-                loading: false
-              };
-              setDoctorThoughts((prev) => prev.map(item => 
-                item.loading ? fallbackThought : item
-              ));
-              setCurrentThought(thought);
-              console.log("✅ Fallback Doctor Thought API succeeded");
-            } else {
-              throw new Error("Fallback API failed");
-            }
-          } catch (fallbackError) {
-            console.error("Fallback Doctor Thought API also failed:", fallbackError);
-            // Final fallback
-            const errorThought = {
-              time: new Date().toLocaleTimeString("en-US", {
-                hour: "2-digit",
-                minute: "2-digit",
-                hour12: false,
-              }),
-              thought: "Analysis completed",
-              apiTime: 0,
-              loading: false
-            };
-            setDoctorThoughts((prev) => prev.map(item => 
-              item.loading ? errorThought : item
-            ));
-            setCurrentThought("Analysis completed");
-          }
-        }
-      })()
-    );
+    // Doctor Thought is now handled separately in the main conversation flow
+    // This ensures the correct sequence: doctor question -> doctor thought -> differential diagnosis -> patient response
 
-    // 3. Differential Diagnosis Update (Optimized)
+    // 2. Differential Diagnosis Update (Optimized)
     apiCalls.push(
       (async () => {
         const startTime = Date.now();
@@ -2578,60 +2618,30 @@ export function EnhancedLearningInterface({
           conversation: recentConversation, // Optimized: reduced context
           currentCase: medicalCase,
           medicalReport: medicalReport || null,
-          generatedReports: generatedReports.length > 0 ? generatedReports : null
+          reports: getAllReports().map(report => ({
+            type: report.type,
+            summary: report.summary,
+            fullReport: report.fullReport || report.summary
+          }))
         };
         
         try {
           
-          // Use streaming for faster perceived response
-          let streamingDiagnosis = "";
-          const responseTime = Date.now() - startTime;
-          
-          await handleStreamingResponse(
-            "/api/learning/differential-diagnosis/stream",
-            requestBody,
-            (chunk: string) => {
-              // Update diagnosis in real-time as chunks arrive
-              streamingDiagnosis += chunk;
-              // Show streaming progress without raw JSON
-              setDifferentialDiagnosis([{
-                condition: "Generating diagnosis...",
-                probability: 0,
-                reason: "Analyzing symptoms and medical history...",
-                category: "loading" as any
-              }]);
+          // Use regular API for consistency
+          const response = await fetch("/api/learning/differential-diagnosis", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
             },
-            (fullText: string) => {
-              // Final update when streaming is complete
-              try {
-                console.log("🔍 Full streaming text:", fullText);
-                
-                // Extract JSON from markdown code blocks if present
-                let jsonText = fullText;
-                
-                // Remove markdown code blocks
-                if (jsonText.includes('```json')) {
-                  const jsonMatch = jsonText.match(/```json\s*([\s\S]*?)\s*```/);
-                  if (jsonMatch) {
-                    jsonText = jsonMatch[1].trim();
-                  }
-                } else if (jsonText.includes('```')) {
-                  const jsonMatch = jsonText.match(/```\s*([\s\S]*?)\s*```/);
-                  if (jsonMatch) {
-                    jsonText = jsonMatch[1].trim();
-                  }
-                }
-                
-                // Look for JSON array pattern
-                const arrayMatch = jsonText.match(/\[[\s\S]*\]/);
-                if (arrayMatch) {
-                  jsonText = arrayMatch[0];
-                }
-                
-                console.log("🔍 Extracted JSON text:", jsonText);
-                
-                const diagnosis = JSON.parse(jsonText);
-                console.log("🔍 Parsed diagnosis:", diagnosis);
+            body: JSON.stringify(requestBody),
+          });
+
+          if (!response.ok) {
+            throw new Error("Failed to generate differential diagnosis");
+          }
+
+          const { diagnosis } = await response.json();
+          const responseTime = Date.now() - startTime;
                 
                 if (Array.isArray(diagnosis) && diagnosis.length > 0) {
                   setDifferentialDiagnosis(diagnosis);
@@ -2640,96 +2650,18 @@ export function EnhancedLearningInterface({
                   const conversationKey = session.conversation.length.toString();
                   setHistoricalDiagnosis(prev => {
                     const newMap = new Map(prev);
-                    // Store the latest diagnosis for this conversation point
                     newMap.set(conversationKey, diagnosis);
                     return newMap;
                   });
                   
-                  console.log("🔍 Differential Diagnosis Streaming Complete:", diagnosis);
+            console.log("🔍 Differential Diagnosis Complete:", diagnosis);
                 } else {
-                  throw new Error("Invalid diagnosis format");
+            console.error("❌ Diagnosis is not an array:", diagnosis);
+            setDifferentialDiagnosis([]);
                 }
               } catch (error) {
-                console.error("Failed to parse final diagnosis JSON:", error);
-                console.error("Raw text was:", fullText);
-                
-                // Try fallback to regular API if streaming fails
-                fetch("/api/learning/differential-diagnosis", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(requestBody),
-                })
-                .then(response => response.json())
-                .then(({ diagnosis }) => {
-                  if (diagnosis && Array.isArray(diagnosis)) {
-                    setDifferentialDiagnosis(diagnosis);
-                    
-                    // Store diagnosis with the current conversation length as key
-                    const conversationKey = session.conversation.length.toString();
-                    setHistoricalDiagnosis(prev => {
-                      const newMap = new Map(prev);
-                      // Store the latest diagnosis for this conversation point
-                      newMap.set(conversationKey, diagnosis);
-                      return newMap;
-                    });
-                    
-                    console.log("🔍 Fallback diagnosis loaded:", diagnosis);
-                  } else {
-                    throw new Error("Fallback also failed");
-                  }
-                })
-                .catch(fallbackError => {
-                  console.error("Fallback API also failed:", fallbackError);
-                  // Final fallback
-                  setDifferentialDiagnosis([{
-                    condition: "Analysis completed",
-                    probability: 100,
-                    reason: "Diagnosis generation completed",
-                    category: "primary"
-                  }]);
-                });
-              }
-            }
-          );
-          
-        } catch (error) {
-          console.error("Differential Diagnosis Streaming API Error:", error);
-          
-          // Try fallback to regular API
-          try {
-            console.log("🔄 Trying fallback to regular Differential Diagnosis API...");
-            const fallbackResponse = await fetch("/api/learning/differential-diagnosis", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(requestBody),
-            });
-            
-            if (fallbackResponse.ok) {
-              const { diagnosis } = await fallbackResponse.json();
-              setDifferentialDiagnosis(diagnosis);
-              
-              // Store diagnosis with the current conversation length as key
-              const conversationKey = session.conversation.length.toString();
-              setHistoricalDiagnosis(prev => {
-                const newMap = new Map(prev);
-                newMap.set(conversationKey, diagnosis);
-                return newMap;
-              });
-              
-              console.log("✅ Fallback Differential Diagnosis API succeeded:", diagnosis);
-            } else {
-              throw new Error("Fallback API failed");
-            }
-          } catch (fallbackError) {
-            console.error("Fallback Differential Diagnosis API also failed:", fallbackError);
-            // Final fallback
-            setDifferentialDiagnosis([{
-              condition: "Analysis completed",
-              probability: 100,
-              reason: "Diagnosis generation completed",
-              category: "primary"
-            }]);
-          }
+          console.error("Differential Diagnosis API Error:", error);
+          setDifferentialDiagnosis([]);
         }
       })()
     );
@@ -3247,11 +3179,14 @@ export function EnhancedLearningInterface({
             </button>
 
             {/* Generated Reports Indicator */}
-            {generatedReports.length > 0 && (
-              <div className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium bg-green-600 text-white">
+            {getAllReports().length > 0 && (
+              <button
+                onClick={() => setShowGeneratedReports(true)}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium bg-green-600 hover:bg-green-700 text-white transition-colors cursor-pointer"
+              >
                 <FileText size={14} />
-                Reports: {generatedReports.length}
-              </div>
+                Reports: {getAllReports().length}
+              </button>
             )}
 
             {/* Conversation Mode Toggle */}
@@ -4791,6 +4726,7 @@ export function EnhancedLearningInterface({
                 </div>
               </div>
 
+
               {/* Action Buttons */}
               <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-gray-200 dark:border-slate-700">
                 <button
@@ -4960,6 +4896,179 @@ export function EnhancedLearningInterface({
         reportType={selectedReportType}
       />
 
+
+      {/* Replay Controls - Only show when replay is active */}
+      {showReplayControls && isReplayMode && (
+        <div className="mb-6 bg-gray-50 dark:bg-gray-800 rounded-xl p-5 border border-gray-200 dark:border-gray-700">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 bg-gradient-to-r from-purple-500 to-pink-600 rounded-full flex items-center justify-center">
+                <Play className="w-4 h-4 text-white" />
+              </div>
+              <div>
+                <h3 className="font-semibold text-gray-900 dark:text-white">Replay Mode</h3>
+                <p className="text-sm text-gray-600 dark:text-gray-400">
+                  State {currentReplayStep + 1} of {replayStates.length}
+                </p>
+              </div>
+            </div>
+            <Button
+              onClick={() => {
+                setShowReplayControls(false);
+                exitReplayMode();
+              }}
+              variant="outline"
+              size="sm"
+            >
+              Exit Replay
+            </Button>
+          </div>
+          
+          {/* Navigation Controls */}
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={prevReplayState}
+                disabled={currentReplayStep <= 0}
+                className="flex items-center gap-2"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Previous
+              </Button>
+              
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={nextReplayState}
+                disabled={currentReplayStep >= replayStates.length - 1}
+                className="flex items-center gap-2"
+              >
+                Next
+                <ChevronRight className="w-4 h-4" />
+              </Button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button
+                variant={isAutoPlaying ? "default" : "outline"}
+                size="sm"
+                onClick={() => setIsAutoPlaying(!isAutoPlaying)}
+                disabled={currentReplayStep >= replayStates.length - 1}
+                className="flex items-center gap-2"
+              >
+                {isAutoPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                {isAutoPlaying ? 'Pause' : 'Auto Play'}
+              </Button>
+            </div>
+          </div>
+
+          {/* Progress Bar */}
+          <div className="mt-4">
+            <div className="w-full bg-gray-200 rounded-full h-2">
+              <div 
+                className="bg-gradient-to-r from-purple-500 to-pink-600 h-2 rounded-full transition-all duration-300"
+                style={{ width: `${((currentReplayStep + 1) / replayStates.length) * 100}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Current Replay State Content */}
+      {showReplayControls && isReplayMode && getCurrentReplayState() && (
+        <div className="mb-6 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl p-5">
+          {(() => {
+            const currentState = getCurrentReplayState();
+            if (!currentState) return null;
+            
+            return (
+              <div className="space-y-4">
+                {/* Doctor Question */}
+                {currentState.doctorQuestion && (
+                  <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-700 rounded-lg p-4">
+                    <div className="flex items-center gap-2 mb-2">
+                      <Stethoscope className="w-4 h-4 text-blue-600" />
+                      <h4 className="font-semibold text-blue-900 dark:text-blue-100">Doctor's Question</h4>
+                    </div>
+                    <p className="text-blue-800 dark:text-blue-200">{currentState.doctorQuestion}</p>
+                  </div>
+                )}
+
+                {/* Doctor Thought */}
+                {currentState.doctorThought && (
+                  <div className="bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-700 rounded-lg p-4">
+                    <div className="flex items-center gap-2 mb-2">
+                      <Brain className="w-4 h-4 text-purple-600" />
+                      <h4 className="font-semibold text-purple-900 dark:text-purple-100">Doctor's Clinical Reasoning</h4>
+                    </div>
+                    <p className="text-purple-800 dark:text-purple-200 italic">{currentState.doctorThought}</p>
+                  </div>
+                )}
+
+                {/* Patient Response */}
+                {currentState.patientResponse && (
+                  <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-700 rounded-lg p-4">
+                    <div className="flex items-center gap-2 mb-2">
+                      <User className="w-4 h-4 text-green-600" />
+                      <h4 className="font-semibold text-green-900 dark:text-green-100">Patient's Response</h4>
+                    </div>
+                    <p className="text-green-800 dark:text-green-200">{currentState.patientResponse}</p>
+                  </div>
+                )}
+
+                {/* Differential Diagnosis */}
+                {(currentState.doctorDifferentialDiagnosis || currentState.postResponseDifferentialDiagnosis) && (
+                  <div className="bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-700 rounded-lg p-4">
+                    <div className="flex items-center gap-2 mb-2">
+                      <Activity className="w-4 h-4 text-orange-600" />
+                      <h4 className="font-semibold text-orange-900 dark:text-orange-100">Differential Diagnosis</h4>
+                    </div>
+                    
+                    {currentState.doctorDifferentialDiagnosis && (
+                      <div className="mb-3">
+                        <h5 className="font-medium text-orange-800 dark:text-orange-200 mb-2">Pre-Response:</h5>
+                        <div className="space-y-1">
+                          {currentState.doctorDifferentialDiagnosis.map((diagnosis, index) => (
+                            <div key={index} className="flex items-center gap-2">
+                              <Badge variant="outline" className="text-xs">
+                                {diagnosis.probability}%
+                              </Badge>
+                              <span className="text-sm text-orange-700 dark:text-orange-300">
+                                {diagnosis.condition}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {currentState.postResponseDifferentialDiagnosis && (
+                      <div>
+                        <h5 className="font-medium text-orange-800 dark:text-orange-200 mb-2">Post-Response:</h5>
+                        <div className="space-y-1">
+                          {currentState.postResponseDifferentialDiagnosis.map((diagnosis, index) => (
+                            <div key={index} className="flex items-center gap-2">
+                              <Badge variant="outline" className="text-xs">
+                                {diagnosis.probability}%
+                              </Badge>
+                              <span className="text-sm text-orange-700 dark:text-orange-300">
+                                {diagnosis.condition}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
       {/* Smart Report Popup */}
       <SmartReportPopup
         isOpen={showSmartReportPopup}
@@ -5003,7 +5112,21 @@ export function EnhancedLearningInterface({
             
             <div className="p-6 overflow-y-auto max-h-[calc(90vh-120px)]">
               <AnimatedReportCards
-                reports={generatedReports}
+                reports={getAllReports().map(report => ({
+                  id: report.type + '-' + report.timestamp,
+                  reportType: report.type,
+                  reportContent: {
+                    findings: report.summary,
+                    impression: report.summary,
+                    recommendations: 'Follow-up as clinically indicated',
+                    type: report.type,
+                    summary: report.summary,
+                    fullReport: report.fullReport,
+                    timestamp: report.timestamp
+                  },
+                  patientInfo: session?.patientProfile || { name: 'Unknown', age: 'Unknown', gender: 'Unknown' },
+                  timestamp: report.timestamp
+                }))}
                 onContinueConversation={handleContinueAfterReports}
                 isGenerating={isGeneratingMultipleReports}
                 generationProgress={generationProgress}
