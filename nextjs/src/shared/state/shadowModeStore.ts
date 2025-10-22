@@ -46,14 +46,17 @@ export interface ReplayState {
 
 export interface ShadowStateFrame {
   id: string;
-  type: "doctor-turn";
+  type: "doctor-turn" | "report";
   timestamp: string;
-  doctorQuestion: string;
-  doctorThought: string;
-  patientResponse: string;
-  differentialDiagnosis: any[];
-  postResponseDifferentialDiagnosis: any[];
-  generatedReports: Report[];
+  doctorQuestion?: string;
+  doctorThought?: string;
+  patientResponse?: string;
+  differentialDiagnosis?: any[];
+  postResponseDifferentialDiagnosis?: any[];
+  generatedReports?: Report[];
+  // For report frames
+  reports?: Report[];
+  sourceThoughtId?: string;
 }
 
 interface ShadowModeStore {
@@ -78,6 +81,7 @@ interface ShadowModeStore {
   
   // Actions
   addState: (frame: ShadowCycle) => void;
+  addReportState: (reports: Report[], sourceThoughtId?: string) => void;
   next: () => void;
   prev: () => void;
   reset: () => void;
@@ -127,6 +131,37 @@ export const useShadowModeStore = create<ShadowModeStore>()(
         }));
       },
 
+      addReportState: (reports: Report[], sourceThoughtId?: string) => {
+        const reportFrame: ShadowStateFrame = {
+          id: `report-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          type: "report",
+          timestamp: new Date().toISOString(),
+          reports,
+          sourceThoughtId,
+        };
+        
+        // Add to states array (this will be used for timeline)
+        set((state) => ({
+          states: [...state.states, {
+            cycleId: reportFrame.id,
+            timestamp: reportFrame.timestamp,
+            doctorQuestion: "",
+            doctorThought: "",
+            doctorDifferentialDiagnosis: "",
+            patientResponse: "",
+            postResponseDifferentialDiagnosis: "",
+            reports: reports,
+          }],
+          currentStep: state.states.length,
+        }));
+        
+        console.log(`🧾 [STATE] Added report frame (${reports.length} reports)`, {
+          frameId: reportFrame.id,
+          reportTypes: reports.map(r => r.type),
+          sourceThoughtId
+        });
+      },
+
       next: () => {
         set((state) => ({
           currentStep: Math.min(state.currentStep + 1, state.states.length),
@@ -148,6 +183,11 @@ export const useShadowModeStore = create<ShadowModeStore>()(
           pendingRecommendedTests: null,
           pendingFrame: null,
           reportCache: {},
+          // Also reset replay mode state
+          replayMode: false,
+          replayStates: [],
+          currentReplayStep: 0,
+          isReplayMode: false,
         });
       },
 
@@ -208,8 +248,8 @@ export const useShadowModeStore = create<ShadowModeStore>()(
         set({
           isReplayMode: true,
           replayMode: true,
-          currentReplayStep: 0,
-          replayStates: []
+          currentReplayStep: 0
+          // Don't clear replayStates here - let them be populated by addReplayState
         });
       },
 

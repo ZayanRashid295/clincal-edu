@@ -19,8 +19,8 @@ export class ConversationTerminationService {
       shouldTerminate,
       diagnosticClarity: shouldTerminate ? "sufficient" : "insufficient",
       reasoning: shouldTerminate
-        ? "Sufficient clinical information gathered for diagnosis (20+ questions asked)"
-        : `More information needed for accurate diagnosis (${conversationLength}/20 questions asked)`,
+        ? "Sufficient clinical information gathered for diagnosis"
+        : `More information needed for accurate diagnosis (${conversationLength} questions asked)`,
       confidence: shouldTerminate ? 0.85 : 0.3,
     };
   }

@@ -57,23 +57,9 @@ export function SmartReportPopup({
   const [selectedTests, setSelectedTests] = useState<Set<string>>(new Set());
   const [isAnimating, setIsAnimating] = useState(false);
 
-  // Debug logging
-  console.log("🔍 [SMART POPUP] Component rendered with props:", {
-    isOpen,
-    detectedTestsCount: detectedTests.length,
-    isGenerating,
-    doctorThought: doctorThought?.substring(0, 50) + "..."
-  });
-
-  // Force render test
-  if (isOpen) {
-    console.log("🔍 [SMART POPUP] ✅ POPUP IS OPEN - Should be visible!");
-    // Force alert to test if component is working
-    if (detectedTests.length > 0) {
-      console.log("🔍 [SMART POPUP] 🚨 FORCE ALERT - Popup should be visible with tests!");
-    }
-  } else {
-    console.log("🔍 [SMART POPUP] ❌ POPUP IS CLOSED");
+  // Only render when popup is actually open
+  if (!isOpen) {
+    return null;
   }
 
   // Auto-select high confidence tests

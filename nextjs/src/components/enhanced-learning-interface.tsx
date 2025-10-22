@@ -227,11 +227,21 @@ export function EnhancedLearningInterface({
   
   // Replay mode state
   const [showReplayControls, setShowReplayControls] = useState(false);
+  
+  // Track report states during live conversation - now using shadow mode store
+  // const [liveReportStates, setLiveReportStates] = useState<Array<{
+  //   id: string;
+  //   timestamp: string;
+  //   reports: any[];
+  //   doctorThoughtId: string;
+  //   conversationIndex: number;
+  // }>>([]);
 
   // Shadow mode store for reports and replay
   const { 
     getAllReports, 
     addReportToCache, 
+    addReportState,
     startReplayMode, 
     exitReplayMode, 
     addReplayState, 
@@ -244,58 +254,124 @@ export function EnhancedLearningInterface({
     getCurrentStateReports
   } = useShadowModeStore();
 
-  // Debug: Monitor state changes
+  // Debug: Monitor state changes (reduced logging)
   useEffect(() => {
-    console.log("🔍 [STATE DEBUG] showSmartReportPopup changed:", showSmartReportPopup);
+    if (showSmartReportPopup) {
+      console.log("🔍 [STATE DEBUG] Smart popup opened");
+    }
   }, [showSmartReportPopup]);
 
   // Generate replay states from conversation history
   const generateReplayStatesFromConversation = async () => {
     try {
-      startReplayMode();
+      // Clear existing replay states and start fresh
+      const { replayStates, ...rest } = useShadowModeStore.getState();
+      useShadowModeStore.setState({
+        ...rest,
+        isReplayMode: true,
+        replayMode: true,
+        currentReplayStep: 0,
+        replayStates: []
+      });
       
-      // Process conversation history to create replay states
       const conversation = session.conversation || [];
+      const allReports = getAllReports();
+      
+      console.log("🔍 [REPLAY DEBUG] Starting replay generation with", conversation.length, "messages and", allReports.length, "reports");
+      console.log("🔍 [REPLAY DEBUG] All reports:", allReports.map(r => ({ type: r.type, timestamp: r.timestamp })));
+      
       let stateNumber = 1;
       
-      for (let i = 0; i < conversation.length; i += 2) {
-        const doctorMessage = conversation[i];
-        const patientMessage = conversation[i + 1];
+      // Process conversation messages in order
+      for (let i = 0; i < conversation.length; i++) {
+        const message = conversation[i];
         
-        if (doctorMessage && doctorMessage.role === 'doctor') {
+        if (message.role === 'doctor') {
           // State: Doctor Question + Thought + Differential Diagnosis
-          const state = {
+          const replayState = {
             id: `state-${stateNumber}-${Date.now()}`,
             stateNumber,
-            timestamp: new Date().toISOString(),
+            timestamp: message.timestamp || new Date().toISOString(),
             type: 'doctor-question' as const,
-            doctorQuestion: doctorMessage.content,
+            doctorQuestion: message.content,
             doctorThought: doctorThoughts[Math.floor(i/2)]?.thought || "Clinical reasoning completed",
             doctorDifferentialDiagnosis: differentialDiagnosis,
             reports: [],
             canGoBack: stateNumber > 1,
-            canGoForward: i + 2 < conversation.length
+            canGoForward: true
           };
-          addReplayState(state);
+          addReplayState(replayState);
+          console.log(`🔍 [REPLAY DEBUG] Added doctor state ${stateNumber}:`, replayState.doctorQuestion?.substring(0, 50));
           stateNumber++;
-        }
-        
-        if (patientMessage && patientMessage.role === 'patient') {
+          
+          // Check if there are reports that should appear after this doctor question
+          // Distribute reports evenly across doctor questions
+          const reportsPerQuestion = Math.ceil(allReports.length / Math.max(1, Math.floor(conversation.length / 2)));
+          const startIndex = Math.floor(i / 2) * reportsPerQuestion;
+          const endIndex = Math.min(startIndex + reportsPerQuestion, allReports.length);
+          const reportsForThisQuestion = allReports.slice(startIndex, endIndex);
+          
+          if (reportsForThisQuestion.length > 0) {
+            const reportReplayState = {
+              id: `state-${stateNumber}-${Date.now()}`,
+              stateNumber,
+              timestamp: new Date().toISOString(),
+              type: 'reports-generated' as const,
+              reports: reportsForThisQuestion,
+              canGoBack: stateNumber > 1,
+              canGoForward: true
+            } as any;
+            addReplayState(reportReplayState);
+            console.log(`🔍 [REPLAY DEBUG] Added report state ${stateNumber}:`, reportsForThisQuestion.length, "reports");
+            stateNumber++;
+          }
+          
+        } else if (message.role === 'patient') {
           // State: Patient Response + Post-Response Differential Diagnosis
-          const state = {
+          const replayState = {
             id: `state-${stateNumber}-${Date.now()}`,
             stateNumber,
-            timestamp: new Date().toISOString(),
+            timestamp: message.timestamp || new Date().toISOString(),
             type: 'patient-response' as const,
-            patientResponse: patientMessage.content,
+            patientResponse: message.content,
             postResponseDifferentialDiagnosis: differentialDiagnosis,
             reports: [],
             canGoBack: stateNumber > 1,
-            canGoForward: i + 2 < conversation.length
+            canGoForward: true
           };
-          addReplayState(state);
+          addReplayState(replayState);
+          console.log(`🔍 [REPLAY DEBUG] Added patient state ${stateNumber}:`, replayState.patientResponse?.substring(0, 50));
           stateNumber++;
+          
+          // No reports after patient responses - they're distributed after doctor questions
         }
+      }
+      
+      console.log(`🔍 [REPLAY DEBUG] Generated ${stateNumber - 1} total states`);
+      
+      // Debug: Check the actual replay states array
+      const finalReplayStates = useShadowModeStore.getState().replayStates;
+      console.log(`🔍 [REPLAY DEBUG] Final replay states count:`, finalReplayStates.length);
+      console.log(`🔍 [REPLAY DEBUG] Final replay states:`, finalReplayStates.map((state, index) => ({
+        index: index + 1,
+        type: state.type,
+        hasReports: state.reports?.length > 0,
+        reportCount: state.reports?.length || 0
+      })));
+      
+      // Additional debug: Verify the store state
+      const storeState = useShadowModeStore.getState();
+      console.log(`🔍 [REPLAY DEBUG] Store state after generation:`, {
+        isReplayMode: storeState.isReplayMode,
+        replayMode: storeState.replayMode,
+        currentReplayStep: storeState.currentReplayStep,
+        replayStatesLength: storeState.replayStates.length
+      });
+      
+      // Update the last state to not have canGoForward
+      if (finalReplayStates.length > 0) {
+        const lastState = finalReplayStates[finalReplayStates.length - 1];
+        lastState.canGoForward = false;
       }
       
       setShowReplayControls(true);
@@ -431,24 +507,8 @@ export function EnhancedLearningInterface({
 
   // Resume conversation after report
   const resumeConversation = async () => {
-    // Save the current report to localStorage before closing
-    if (medicalReport && session?.caseId) {
-      const storageKey = `shadowModeReports_${session.caseId}`;
-      const existingReports = typeof window !== "undefined" ? 
-        JSON.parse(localStorage.getItem(storageKey) || '[]') : [];
-      
-      const newReport = {
-        id: `report-${Date.now()}`,
-        reportType: medicalReport.report_type || selectedReportType || "Clinical Summary",
-        reportContent: medicalReport,
-        patientInfo: session?.patientProfile || propMedicalCase?.patientProfile,
-        timestamp: new Date().toISOString(),
-      };
-      
-      const updatedReports = [newReport, ...existingReports];
-      localStorage.setItem(storageKey, JSON.stringify(updatedReports));
-      console.log("Report saved to patient info section");
-    }
+    // Reports are now managed by shadow mode store - no need for localStorage
+    console.log("Resuming conversation - reports are managed by shadow mode store");
     
     setConversationPaused(false);
     setShowMedicalReportModal(false);
@@ -1061,6 +1121,8 @@ export function EnhancedLearningInterface({
     if (session.conversation.length > 0) return;
 
     if (studentQuestionMode) return;
+
+    // Report states are managed by shadow mode store, no need to clear local state
 
     setIsPlaying(true);
     setIsProcessing(true);
@@ -2290,17 +2352,31 @@ export function EnhancedLearningInterface({
           doctorThoughtContext: currentDoctorThought
         }));
       
-      // Add reports to shadow mode store
-      successfulReports.forEach(report => {
-        const shadowModeReport = {
-          type: report.reportType,
-          summary: report.reportContent.summary || report.reportContent.findings || 'Report generated',
-          fullReport: report.reportContent.fullReport || JSON.stringify(report.reportContent),
-          timestamp: report.timestamp
-        };
-        addReportToCache(shadowModeReport);
-        console.log("📋 [SHADOW STORE] Added report to cache:", shadowModeReport.type);
+      // Convert to shadow mode report format
+      const shadowModeReports = successfulReports.map(report => ({
+        type: report.reportType,
+        summary: report.reportContent.summary || report.reportContent.findings || 'Report generated',
+        fullReport: report.reportContent.fullReport || JSON.stringify(report.reportContent),
+        timestamp: report.timestamp
+      }));
+
+      // Add reports to cache
+      shadowModeReports.forEach(report => {
+        addReportToCache(report);
+        console.log("📋 [SHADOW STORE] Added report to cache:", report.type);
       });
+      
+      // Verify reports were added
+      const allReportsAfter = getAllReports();
+      console.log("📋 [SHADOW STORE] Total reports after adding:", allReportsAfter.length);
+      console.log("📋 [SHADOW STORE] All reports:", allReportsAfter.map(r => ({ type: r.type, timestamp: r.timestamp })));
+
+      // Insert report state into timeline
+      console.log(`🧾 [STATE] Inserting report state (${shadowModeReports.length} reports)`);
+      addReportState(shadowModeReports, currentDoctorThought);
+      
+      // Report states are now automatically available through shadow mode store
+      console.log(`📋 [REPORTS] Reports saved to shadow mode store:`, shadowModeReports.length, "reports");
       
       console.log("📋 [REPORT GENERATION] Successfully generated and cached reports:", successfulReports.length);
       
@@ -3255,7 +3331,10 @@ export function EnhancedLearningInterface({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={onEndCase}
+                onClick={() => {
+                  // Report states are managed by shadow mode store
+                  onEndCase();
+                }}
                 className={`${
                   isDarkMode 
                     ? "text-red-300 border-red-600 hover:bg-red-900/20"
@@ -3435,7 +3514,7 @@ export function EnhancedLearningInterface({
                     Replay
                   </Button>
                   <div className="text-xs text-gray-500">
-                    {session.conversation.length} messages
+                    {session.conversation.length + getAllReports().length} states
                   </div>
                 </div>
               ) : isPlaybackMode ? (
@@ -4405,13 +4484,8 @@ export function EnhancedLearningInterface({
                 </div>
                 <div className="space-y-3">
                   {(() => {
-                    // Get reports from localStorage for this case
-                    const caseId = session?.caseId || propMedicalCase?.id;
-                    if (!caseId) return <div className="text-sm text-gray-500 dark:text-gray-400">No case ID available</div>;
-                    
-                    const storageKey = `shadowModeReports_${caseId}`;
-                    const savedReports = typeof window !== "undefined" ? localStorage.getItem(storageKey) : null;
-                    const reports = savedReports ? JSON.parse(savedReports) : [];
+                    // Get reports from shadow mode store
+                    const reports = getAllReports();
                     
                     if (reports.length === 0) {
                       return (
@@ -4423,16 +4497,16 @@ export function EnhancedLearningInterface({
                       );
                     }
                     
-                    return reports.map((report: any) => (
+                    return reports.map((report: any, index: number) => (
                       <div
-                        key={report.id}
+                        key={report.id || `${report.type}-${index}`}
                         className="bg-white dark:bg-slate-800 rounded-lg p-4 border border-gray-200 dark:border-slate-600 hover:shadow-md transition-shadow"
                       >
                         <div className="flex items-center justify-between mb-2">
                           <div className="flex items-center gap-2">
                             <FileText className="w-4 h-4 text-purple-600" />
                             <span className="font-medium text-gray-900 dark:text-white">
-                              {report.reportType} Report
+                              {report.type} Report
                             </span>
                           </div>
                           <span className="text-xs text-gray-500 dark:text-gray-400">
@@ -4441,7 +4515,7 @@ export function EnhancedLearningInterface({
                         </div>
                         <div className="text-sm text-gray-600 dark:text-gray-300">
                           <p className="line-clamp-2">
-                            <strong>Findings:</strong> {report.reportContent?.findings?.substring(0, 100)}...
+                            <strong>Summary:</strong> {report.summary || report.fullReport?.substring(0, 100) || 'Report generated'}...
                           </p>
                         </div>
                       </div>
@@ -4910,6 +4984,10 @@ export function EnhancedLearningInterface({
                 <p className="text-sm text-gray-600 dark:text-gray-400">
                   State {currentReplayStep + 1} of {replayStates.length}
                 </p>
+                {/* Debug info */}
+                <p className="text-xs text-gray-500 dark:text-gray-500">
+                  Debug: {replayStates.length} states, step {currentReplayStep}
+                </p>
               </div>
             </div>
             <Button
@@ -5007,6 +5085,39 @@ export function EnhancedLearningInterface({
                   </div>
                 )}
 
+                {/* Generated Reports State */}
+                {(currentState as any).type === 'reports-generated' && currentState.reports && currentState.reports.length > 0 && (
+                  <div className="bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-700 rounded-lg p-4">
+                    <div className="flex items-center gap-2 mb-3">
+                      <FileText className="w-4 h-4 text-indigo-600" />
+                      <h4 className="font-semibold text-indigo-900 dark:text-indigo-100">Generated Reports</h4>
+                      <Badge variant="outline" className="text-xs">
+                        {currentState.reports.length} report{currentState.reports.length !== 1 ? 's' : ''}
+                      </Badge>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {currentState.reports.map((report, index) => (
+                        <div key={index} className="bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 rounded-lg p-3">
+                          <div className="flex items-center gap-2 mb-2">
+                            <div className="w-6 h-6 bg-indigo-100 dark:bg-indigo-900/30 rounded-full flex items-center justify-center">
+                              <FileText className="w-3 h-3 text-indigo-600" />
+                            </div>
+                            <h5 className="font-medium text-indigo-900 dark:text-indigo-100 text-sm">
+                              {report.type}
+                            </h5>
+                          </div>
+                          <p className="text-xs text-indigo-700 dark:text-indigo-300 line-clamp-2">
+                            {report.summary}
+                          </p>
+                          <div className="mt-2 text-xs text-indigo-600 dark:text-indigo-400">
+                            Generated: {new Date(report.timestamp).toLocaleTimeString()}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Patient Response */}
                 {currentState.patientResponse && (
                   <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-700 rounded-lg p-4">
@@ -5069,18 +5180,20 @@ export function EnhancedLearningInterface({
         </div>
       )}
 
-      {/* Smart Report Popup */}
-      <SmartReportPopup
-        isOpen={showSmartReportPopup}
-        onClose={() => {
-          setShowSmartReportPopup(false);
-          setConversationPaused(false);
-        }}
-        onGenerateReports={handleGenerateSelectedReports}
-        detectedTests={detectedTests}
-        isGenerating={isGeneratingMultipleReports}
-        doctorThought={currentDoctorThought}
-      />
+      {/* Smart Report Popup - Only render when needed */}
+      {showSmartReportPopup && (
+        <SmartReportPopup
+          isOpen={showSmartReportPopup}
+          onClose={() => {
+            setShowSmartReportPopup(false);
+            setConversationPaused(false);
+          }}
+          onGenerateReports={handleGenerateSelectedReports}
+          detectedTests={detectedTests}
+          isGenerating={isGeneratingMultipleReports}
+          doctorThought={currentDoctorThought}
+        />
+      )}
 
       {/* Generated Reports Display */}
       {showGeneratedReports && (

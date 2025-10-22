@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { ReportTypeSelectionModal } from "./report-type-selection-modal";
 import { MedicalReportModal } from "./medical-report-modal";
+import { useShadowModeStore } from "@/shared/state/shadowModeStore";
 
 interface Report {
   id: string;
@@ -70,33 +71,19 @@ export const ReportManagementModal: React.FC<ReportManagementModalProps> = ({
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
   const [showReportViewer, setShowReportViewer] = useState(false);
   const [showTypeSelection, setShowTypeSelection] = useState(false);
+  
+  // Get reports from shadow mode store
+  const { getAllReports } = useShadowModeStore();
 
-  // Load reports from localStorage on component mount
+  // Load reports from shadow mode store on component mount
   useEffect(() => {
-    if (typeof window !== "undefined" && caseId) {
-      const storageKey = `shadowModeReports_${caseId}`;
-      const savedReports = localStorage.getItem(storageKey);
-      if (savedReports) {
-        try {
-          const parsedReports = JSON.parse(savedReports);
-          setReports(parsedReports);
-        } catch (error) {
-          console.error("Error parsing saved reports:", error);
-        }
-      } else {
-        // If no reports for this case, start with empty array
-        setReports([]);
-      }
+    if (caseId) {
+      const shadowModeReports = getAllReports();
+      setReports(shadowModeReports);
     }
-  }, [caseId]);
+  }, [caseId, getAllReports]);
 
-  // Save reports to localStorage whenever reports change
-  useEffect(() => {
-    if (typeof window !== "undefined" && caseId) {
-      const storageKey = `shadowModeReports_${caseId}`;
-      localStorage.setItem(storageKey, JSON.stringify(reports));
-    }
-  }, [reports, caseId]);
+  // No need to save to localStorage - reports are managed by shadow mode store
 
   // Add new report when medicalReport changes
   useEffect(() => {

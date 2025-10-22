@@ -121,17 +121,7 @@ export default function ShadowModeContent({
       const { reset } = useShadowModeStore.getState();
       reset();
       
-      // Clear localStorage reports for this case
-      if (typeof window !== "undefined") {
-        const storageKey = `shadowModeReports_${caseId}`;
-        localStorage.removeItem(storageKey);
-        // Also clear any other case-specific localStorage data
-        Object.keys(localStorage).forEach(key => {
-          if (key.startsWith('shadowModeReports_') && key !== storageKey) {
-            localStorage.removeItem(key);
-          }
-        });
-      }
+      // No need to clear localStorage - reports are managed by shadow mode store
       
       let medicalCase: MedicalCase;
       
@@ -330,14 +320,7 @@ export default function ShadowModeContent({
     const { reset } = useShadowModeStore.getState();
     reset();
     
-    // Clear all localStorage reports
-    if (typeof window !== "undefined") {
-      Object.keys(localStorage).forEach(key => {
-        if (key.startsWith('shadowModeReports_')) {
-          localStorage.removeItem(key);
-        }
-      });
-    }
+    // No need to clear localStorage reports - they're managed by shadow mode store
     
     setShowIncompleteCasePopup(false);
     // Stay on landing page to allow user to select a new case

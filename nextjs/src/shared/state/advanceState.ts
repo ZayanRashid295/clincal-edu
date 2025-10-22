@@ -49,7 +49,7 @@ function detectReportsFromThought(doctorThought?: string): string[] {
 
 export async function advanceState(context: DoctorContext): Promise<ShadowStateFrame> {
   const store = useShadowModeStore.getState();
-  const { getReportFromCache, setReportInCache, getAllReports, setPendingRecommendedTests, setPendingFrame, setIsAdvancing } = store;
+  const { getReportFromCache, setReportInCache, getAllReports, setPendingRecommendedTests, setPendingFrame, setIsAdvancing, addReportState } = store;
   const action = context.action ?? "advanceCycle";
 
   console.group("Shadow Cycle");
@@ -80,6 +80,10 @@ export async function advanceState(context: DoctorContext): Promise<ShadowStateF
           setReportInCache(rep);
           generatedReports.push(rep);
         }
+        
+        // Insert report state into timeline immediately after doctor thought
+        console.log(`🧾 [ADVANCE] Inserting report state (${generatedReports.length} reports)`);
+        addReportState(generatedReports, partial.cycleId);
       }
       // Get updated reports array after adding new ones
       const updatedReports = getAllReports();
