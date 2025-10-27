@@ -71,12 +71,41 @@ export async function advanceState(context: DoctorContext): Promise<ShadowStateF
       let generatedReports: ShadowStateFrame["generatedReports"] = [];
       const toGenerate = tests.filter((t) => !getReportFromCache(t));
       if (toGenerate.length > 0) {
-        const { reports } = await postJSON<{ reports: { type: string; summary: string; fullReport?: string }[] }>(
+        // Build patient info from current case
+        const patientInfo = {
+          name: context.currentCase?.patientProfile?.name || 'Patient',
+          age: context.currentCase?.patientProfile?.age || 45,
+          gender: context.currentCase?.patientProfile?.gender || 'Unknown',
+          medicalHistory: Array.isArray(context.currentCase?.history) 
+            ? context.currentCase.history.join(', ') 
+            : (context.currentCase?.history || 'Not specified'),
+          vitals: context.currentCase?.vitalSigns || {}
+        };
+        
+        const { reports } = await postJSON<{ reports: { type: string; summary: string; fullReport?: string; findings?: string; impression?: string; recommendations?: string }[] }>(
           "/api/learning/generate-report",
-          { requestedReports: toGenerate, currentCase: context.currentCase }
+          { 
+            requestedReports: toGenerate, 
+            currentCase: context.currentCase,
+            patientInfo: patientInfo,
+            doctorThought: partial.doctorThought || 'Clinical evaluation in progress',
+            conversationContext: context.conversationHistory || []
+          }
         );
+        // Calculate questionIndex based on number of states (each state is a question-response cycle)
+        const currentQuestionIndex = store.states.length;
         for (const r of reports) {
-          const rep = { type: r.type, summary: r.summary, fullReport: r.fullReport };
+          const rep = { 
+            type: r.type, 
+            summary: r.summary, 
+            fullReport: r.fullReport,
+            findings: r.findings,
+            impression: r.impression,
+            recommendations: r.recommendations,
+            timestamp: new Date().toISOString(),
+            questionIndex: currentQuestionIndex, // Track which question cycle generated this report
+            conversationLength: store.states.length * 2 // Approximate conversation length
+          };
           setReportInCache(rep);
           generatedReports.push(rep);
         }

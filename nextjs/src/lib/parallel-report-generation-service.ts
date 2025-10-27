@@ -111,7 +111,7 @@ class ParallelReportGenerationService {
    */
   private async generateSingleReport(request: ReportGenerationRequest): Promise<ReportGenerationResult> {
     try {
-      // Use the new simplified API format
+      // Use the new simplified API format with full context
       const requestBody = {
         requestedReports: [request.testType],
         currentCase: {
@@ -122,14 +122,26 @@ class ParallelReportGenerationService {
         patientInfo: {
           name: request.patientInfo.name,
           age: request.patientInfo.age,
-          gender: request.patientInfo.gender
-        }
+          gender: request.patientInfo.gender,
+          medicalHistory: request.patientInfo.medicalHistory || 'Not specified',
+          pastMedicalHistory: request.patientInfo.pastMedicalHistory || 'Not specified',
+          familyHistory: request.patientInfo.familyHistory || 'Not specified',
+          socialHistory: request.patientInfo.socialHistory || 'Not specified',
+          medications: request.patientInfo.medications || 'Not specified',
+          allergies: request.patientInfo.allergies || 'None known',
+          vitals: request.patientInfo.vitals || {},
+          physicalExam: request.patientInfo.physicalExam || 'Not performed'
+        },
+        doctorThought: request.doctorThought || 'No clinical notes provided',
+        conversationContext: request.conversationContext || []
       };
       
       console.log(`📋 [API REQUEST] Sending report generation request:`, {
         testType: request.testType,
         patientName: request.patientInfo.name,
-        requestedReports: requestBody.requestedReports
+        requestedReports: requestBody.requestedReports,
+        hasDoctorThought: !!request.doctorThought,
+        hasConversation: request.conversationContext?.length > 0
       });
       
       const response = await fetch(this.apiEndpoint, {
@@ -154,7 +166,10 @@ class ParallelReportGenerationService {
             type: report.type,
             summary: report.summary,
             fullReport: report.fullReport,
-            timestamp: report.timestamp
+            timestamp: report.timestamp,
+            findings: report.findings,
+            impression: report.impression,
+            recommendations: report.recommendations
           },
           testType: request.testType
         };

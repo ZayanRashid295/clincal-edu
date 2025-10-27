@@ -295,7 +295,7 @@ const HorizontalMenu: React.FC<HorizontalMenuProps> = ({
 
   return (
     <nav
-      className={`horizontal-menu text-white ${className}`}
+      className={`horizontal-menu text-gray-100 ${className}`}
       style={{
         backgroundColor: primaryColors[800] || "#1e40af", // Fallback to blue-800
       }}

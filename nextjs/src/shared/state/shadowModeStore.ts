@@ -6,6 +6,11 @@ export interface Report {
   summary: string;
   fullReport?: string;
   timestamp: string;
+  findings?: string;
+  impression?: string;
+  recommendations?: string;
+  questionIndex?: number; // Track which conversation turn (doctor question) generated this report
+  conversationLength?: number; // Track conversation length when report was generated
 }
 
 export interface ShadowCycle {
@@ -25,14 +30,14 @@ export interface ReplayState {
   id: string;
   stateNumber: number;
   timestamp: string;
-  type: 'doctor-question' | 'patient-response';
+  type: 'doctor-turn' | 'patient-turn' | 'reports-generated';
   
-  // Doctor Question State (State 1, 3, 5, etc.)
+  // Doctor Turn State (Question + Thought + Differential Diagnosis)
   doctorQuestion?: string;
   doctorThought?: string;
   doctorDifferentialDiagnosis?: any[];
   
-  // Patient Response State (State 2, 4, 6, etc.)
+  // Patient Turn State (Response + Post-Response Differential Diagnosis)
   patientResponse?: string;
   postResponseDifferentialDiagnosis?: any[];
   
@@ -70,8 +75,8 @@ interface ShadowModeStore {
   pendingRecommendedTests: string[] | null;
   pendingFrame: Omit<ShadowCycle, 'reports'> | null;
   
-  // Report cache (persistent across cycles)
-  reportCache: Record<string, Report>;
+  // Report cache (persistent across cycles) - changed to array to allow multiple reports of same type
+  reportCache: Report[];
   
   // Replay mode state
   replayMode: boolean;
@@ -115,7 +120,7 @@ export const useShadowModeStore = create<ShadowModeStore>()(
       isAdvancing: false,
       pendingRecommendedTests: null,
       pendingFrame: null,
-      reportCache: {},
+      reportCache: [],
       
       // Replay mode initial state
       replayMode: false,
@@ -182,7 +187,7 @@ export const useShadowModeStore = create<ShadowModeStore>()(
           isAdvancing: false,
           pendingRecommendedTests: null,
           pendingFrame: null,
-          reportCache: {},
+          reportCache: [],
           // Also reset replay mode state
           replayMode: false,
           replayStates: [],
@@ -212,28 +217,25 @@ export const useShadowModeStore = create<ShadowModeStore>()(
 
       addReportToCache: (report: Report) => {
         set((state) => ({
-          reportCache: {
-            ...state.reportCache,
-            [report.type]: report
-          }
+          reportCache: [...state.reportCache, report]
         }));
       },
 
       getReportFromCache: (type: string) => {
-        return get().reportCache[type] || null;
+        // Find the most recent report of this type
+        const reports = get().reportCache;
+        const matchingReports = reports.filter(r => r.type === type);
+        return matchingReports.length > 0 ? matchingReports[matchingReports.length - 1] : null;
       },
 
       setReportInCache: (report: Report) => {
         set((state) => ({
-          reportCache: {
-            ...state.reportCache,
-            [report.type]: report
-          }
+          reportCache: [...state.reportCache, report]
         }));
       },
 
       getAllReports: () => {
-        return Object.values(get().reportCache);
+        return get().reportCache;
       },
 
       clearPending: () => {

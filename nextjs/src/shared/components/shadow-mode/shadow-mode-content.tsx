@@ -512,6 +512,21 @@ export default function ShadowModeContent({
     });
   }, [viewMode, selectedCase, currentSession, showIncompleteCasePopup, hasIncompleteCase]);
 
+  // Listen for replay mode trigger from enhanced learning interface
+  useEffect(() => {
+    const handleShowReplayMode = () => {
+      console.log("📺 [SHADOW MODE] Received showReplayMode event");
+      if (isReplayMode) {
+        setShowReplayMode(true);
+      }
+    };
+
+    window.addEventListener('showReplayMode', handleShowReplayMode);
+    
+    return () => {
+      window.removeEventListener('showReplayMode', handleShowReplayMode);
+    };
+  }, [isReplayMode]);
 
   // Render replay mode if active
   if (showReplayMode && isReplayMode) {

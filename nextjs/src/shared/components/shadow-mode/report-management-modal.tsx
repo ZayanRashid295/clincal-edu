@@ -22,14 +22,13 @@ import {
 } from "lucide-react";
 import { ReportTypeSelectionModal } from "./report-type-selection-modal";
 import { MedicalReportModal } from "./medical-report-modal";
-import { useShadowModeStore } from "@/shared/state/shadowModeStore";
+import { useShadowModeStore, Report as ShadowModeReport } from "@/shared/state/shadowModeStore";
 
-interface Report {
-  id: string;
-  reportType: string;
-  reportContent: any;
-  patientInfo: any;
-  timestamp: string;
+// Extended Report interface for this component's needs
+interface Report extends ShadowModeReport {
+  id?: string;
+  reportType?: string;
+  patientInfo?: any;
 }
 
 interface ReportManagementModalProps {
@@ -79,9 +78,16 @@ export const ReportManagementModal: React.FC<ReportManagementModalProps> = ({
   useEffect(() => {
     if (caseId) {
       const shadowModeReports = getAllReports();
-      setReports(shadowModeReports);
+      // Transform shadow mode reports to include id and reportType if missing
+      const transformedReports = shadowModeReports.map(report => ({
+        ...report,
+        id: report.id || `report-${report.timestamp}`,
+        reportType: report.type,
+        patientInfo: report.patientInfo || patientInfo
+      }));
+      setReports(transformedReports);
     }
-  }, [caseId, getAllReports]);
+  }, [caseId, getAllReports, patientInfo]);
 
   // No need to save to localStorage - reports are managed by shadow mode store
 
@@ -90,22 +96,15 @@ export const ReportManagementModal: React.FC<ReportManagementModalProps> = ({
     if (medicalReport && !isGeneratingReport) {
       const newReport: Report = {
         id: `report-${Date.now()}`,
+        type: medicalReport.report_type || medicalReport.type || "Clinical Summary",
         reportType: medicalReport.report_type || medicalReport.type || "Clinical Summary",
-        reportContent: {
-          // Handle both old and new formats
-          findings: medicalReport.findings || medicalReport.summary || medicalReport.fullReport || 'No findings available',
-          impression: medicalReport.impression || medicalReport.summary || 'No impression available',
-          recommendations: medicalReport.recommendations || 'Follow-up as clinically indicated',
-          report_type: medicalReport.report_type || medicalReport.type || "Clinical Summary",
-          generated_at: medicalReport.generated_at || medicalReport.timestamp || new Date().toISOString(),
-          // New format fields
-          type: medicalReport.type,
-          summary: medicalReport.summary,
-          fullReport: medicalReport.fullReport,
-          timestamp: medicalReport.timestamp
-        },
+        summary: medicalReport.summary || medicalReport.findings || 'Report generated',
+        fullReport: medicalReport.fullReport || medicalReport.raw_content,
+        findings: medicalReport.findings || medicalReport.summary || 'No findings available',
+        impression: medicalReport.impression || medicalReport.summary || 'No impression available',
+        recommendations: medicalReport.recommendations || 'Follow-up as clinically indicated',
+        timestamp: medicalReport.generated_at || medicalReport.timestamp || new Date().toISOString(),
         patientInfo: patientInfo,
-        timestamp: new Date().toISOString(),
       };
       
       setReports(prev => [newReport, ...prev]);
@@ -127,26 +126,27 @@ export const ReportManagementModal: React.FC<ReportManagementModalProps> = ({
   };
 
   const handleDownloadReport = (report: Report) => {
+    const reportType = report.reportType || report.type || "Clinical Summary";
     const reportText = `
-${report.reportType} Report
+${reportType} Report
 Generated: ${new Date(report.timestamp).toLocaleString()}
 Patient: ${report.patientInfo?.name || "Unknown"}
 
 FINDINGS:
-${report.reportContent.findings}
+${report.findings || "No findings available"}
 
 IMPRESSION:
-${report.reportContent.impression}
+${report.impression || "No impression available"}
 
 RECOMMENDATIONS:
-${report.reportContent.recommendations}
+${report.recommendations || "Follow-up as clinically indicated"}
     `.trim();
 
     const blob = new Blob([reportText], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${report.reportType.toLowerCase().replace(/\s+/g, "-")}-report-${new Date(report.timestamp).toISOString().split("T")[0]}.txt`;
+    a.download = `${reportType.toLowerCase().replace(/\s+/g, "-")}-report-${new Date(report.timestamp).toISOString().split("T")[0]}.txt`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -158,7 +158,7 @@ ${report.reportContent.recommendations}
   };
 
   const getReportPreview = (report: Report) => {
-    const findings = report.reportContent.findings || "";
+    const findings = report.findings || report.summary || "";
     return findings.length > 100 ? findings.substring(0, 100) + "..." : findings;
   };
 
@@ -200,15 +200,19 @@ ${report.reportContent.recommendations}
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {reports.map((report) => (
+                  {reports.map((report) => {
+                    const reportType = report.reportType || "Clinical Summary";
+                    const reportTypeLower = reportType.toLowerCase();
+                    
+                    return (
                     <Card key={report.id} className="hover:shadow-md transition-shadow">
                       <CardHeader className="pb-3">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-3">
-                            {reportTypeIcons[report.reportType.toLowerCase()] || <FileText className="h-4 w-4" />}
+                            {reportTypeIcons[reportTypeLower] || <FileText className="h-4 w-4" />}
                             <div>
                               <CardTitle className="text-base">
-                                {report.reportType} Report
+                                {reportType} Report
                               </CardTitle>
                               <div className="flex items-center gap-2 text-sm text-gray-500">
                                 <Clock className="h-3 w-3" />
@@ -221,9 +225,9 @@ ${report.reportContent.recommendations}
                           <div className="flex items-center gap-2">
                             <Badge 
                               variant="secondary" 
-                              className={reportTypeColors[report.reportType.toLowerCase()] || "bg-gray-100"}
+                              className={reportTypeColors[reportTypeLower] || "bg-gray-100"}
                             >
-                              {report.reportType}
+                              {reportType}
                             </Badge>
                             <div className="flex gap-1">
                               <Button
@@ -252,7 +256,8 @@ ${report.reportContent.recommendations}
                         </p>
                       </CardContent>
                     </Card>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -288,22 +293,29 @@ ${report.reportContent.recommendations}
             setShowReportViewer(false);
             setSelectedReport(null);
           }}
-          report={selectedReport.reportContent}
-          reportType={selectedReport.reportType}
+          report={{
+            findings: selectedReport.findings,
+            impression: selectedReport.impression,
+            recommendations: selectedReport.recommendations,
+            summary: selectedReport.summary,
+            fullReport: selectedReport.fullReport
+          }}
+          reportType={selectedReport.reportType || selectedReport.type || "Clinical Summary"}
           onCopyReport={() => {
+            const reportType = selectedReport.reportType || selectedReport.type || "Clinical Summary";
             const reportText = `
-${selectedReport.reportType} Report
+${reportType} Report
 Generated: ${formatTimestamp(selectedReport.timestamp)}
 Patient: ${selectedReport.patientInfo?.name || "Unknown"}
 
 FINDINGS:
-${selectedReport.reportContent.findings}
+${selectedReport.findings || "No findings available"}
 
 IMPRESSION:
-${selectedReport.reportContent.impression}
+${selectedReport.impression || "No impression available"}
 
 RECOMMENDATIONS:
-${selectedReport.reportContent.recommendations}
+${selectedReport.recommendations || "Follow-up as clinically indicated"}
             `.trim();
             navigator.clipboard.writeText(reportText);
           }}

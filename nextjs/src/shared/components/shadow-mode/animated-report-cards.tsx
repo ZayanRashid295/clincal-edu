@@ -63,14 +63,14 @@ const getReportIcon = (reportType: string) => {
 const getReportColor = (reportType: string) => {
   if (!reportType || typeof reportType !== 'string') {
     console.warn('getReportColor: Invalid reportType:', reportType);
-    return 'border-gray-200 bg-gray-50';
+    return 'border-gray-200 dark:border-slate-600 bg-gray-50 dark:bg-slate-800';
   }
   const type = reportType.toLowerCase();
-  if (type.includes('ct') || type.includes('mri') || type.includes('x-ray')) return 'border-blue-200 bg-blue-50';
-  if (type.includes('blood') || type.includes('lab')) return 'border-green-200 bg-green-50';
-  if (type.includes('ecg') || type.includes('ekg')) return 'border-red-200 bg-red-50';
-  if (type.includes('neuro')) return 'border-purple-200 bg-purple-50';
-  return 'border-gray-200 bg-gray-50';
+  if (type.includes('ct') || type.includes('mri') || type.includes('x-ray')) return 'border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/20';
+  if (type.includes('blood') || type.includes('lab')) return 'border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-900/20';
+  if (type.includes('ecg') || type.includes('ekg')) return 'border-red-200 dark:border-red-700 bg-red-50 dark:bg-red-900/20';
+  if (type.includes('neuro')) return 'border-purple-200 dark:border-purple-700 bg-purple-50 dark:bg-purple-900/20';
+  return 'border-gray-200 dark:border-slate-600 bg-gray-50 dark:bg-slate-800';
 };
 
 export function AnimatedReportCards({
@@ -108,27 +108,98 @@ export function AnimatedReportCards({
   const copyReport = (report: GeneratedReport) => {
     const reportType = report.type || report.reportType || 'Unknown Report';
     const reportId = report.id || `${report.type}-${report.timestamp}`;
+    
+    // Get the structured content
+    const findings = report.reportContent?.findings || report.summary || 'No findings available';
+    const impression = report.reportContent?.impression || 'No impression available';
+    const recommendations = report.reportContent?.recommendations || 'Follow-up as clinically indicated';
+    
     const reportText = `
 ${reportType} Report
 Generated: ${formatTimestamp(report.timestamp)}
 Patient: ${report.patientInfo?.name || 'Unknown'}
 
-FINDINGS:
-${report.reportContent?.findings || report.reportContent?.summary || report.summary || report.fullReport || 'No findings available'}
+CLINICAL FINDINGS:
+${findings}
 
-IMPRESSION:
-${report.reportContent?.impression || report.reportContent?.summary || report.summary || 'No impression available'}
+CLINICAL IMPRESSION:
+${impression}
 
 RECOMMENDATIONS:
-${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
+${recommendations}
     `.trim();
     
-    navigator.clipboard.writeText(reportText);
-    onReportAction?.(reportId, 'copy');
+    // Use clipboard API with fallback
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(reportText).then(() => {
+        console.log('Report copied to clipboard');
+        onReportAction?.(reportId, 'copy');
+      }).catch(err => {
+        console.error('Failed to copy to clipboard:', err);
+        // Fallback to text selection
+        fallbackCopyTextToClipboard(reportText);
+      });
+    } else {
+      // Fallback for older browsers
+      fallbackCopyTextToClipboard(reportText);
+    }
+  };
+
+  const fallbackCopyTextToClipboard = (text: string) => {
+    const textArea = document.createElement("textarea");
+    textArea.value = text;
+    textArea.style.top = "0";
+    textArea.style.left = "0";
+    textArea.style.position = "fixed";
+    document.body.appendChild(textArea);
+    textArea.focus();
+    textArea.select();
+    
+    try {
+      document.execCommand('copy');
+      console.log('Report copied to clipboard (fallback)');
+    } catch (err) {
+      console.error('Fallback copy failed:', err);
+    }
+    
+    document.body.removeChild(textArea);
   };
 
   const downloadReport = (report: GeneratedReport) => {
+    const reportType = report.type || report.reportType || 'Unknown Report';
     const reportId = report.id || `${report.type}-${report.timestamp}`;
+    
+    // Get the structured content
+    const findings = report.reportContent?.findings || report.summary || 'No findings available';
+    const impression = report.reportContent?.impression || 'No impression available';
+    const recommendations = report.reportContent?.recommendations || 'Follow-up as clinically indicated';
+    
+    const reportText = `
+${reportType} Report
+Generated: ${formatTimestamp(report.timestamp)}
+Patient: ${report.patientInfo?.name || 'Unknown'}
+
+CLINICAL FINDINGS:
+${findings}
+
+CLINICAL IMPRESSION:
+${impression}
+
+RECOMMENDATIONS:
+${recommendations}
+    `.trim();
+    
+    // Create and download the file
+    const blob = new Blob([reportText], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${reportType.toLowerCase().replace(/\s+/g, '-')}-report-${new Date(report.timestamp).toISOString().split('T')[0]}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    
     onReportAction?.(reportId, 'download');
   };
 
@@ -139,15 +210,15 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
         <motion.div
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-4"
+          className="bg-gradient-to-r from-blue-900/20 to-purple-900/20 border border-blue-700 dark:border-blue-500 rounded-lg p-4"
         >
           <div className="flex items-center gap-3">
-            <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+            <Loader2 className="w-5 h-5 animate-spin text-blue-400 dark:text-blue-300" />
             <div className="flex-1">
-              <p className="font-medium text-gray-900">
+              <p className="font-medium text-gray-900 dark:text-gray-100">
                 Generating Reports...
               </p>
-              <div className="w-full bg-gray-200 rounded-full h-2 mt-2">
+              <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 mt-2">
                 <motion.div
                   className="bg-gradient-to-r from-blue-500 to-purple-500 h-2 rounded-full"
                   initial={{ width: 0 }}
@@ -157,7 +228,7 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
                   transition={{ duration: 0.5 }}
                 />
               </div>
-              <p className="text-sm text-gray-600 mt-1">
+              <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">
                 {generationProgress.completed} of {generationProgress.total} reports completed
               </p>
             </div>
@@ -192,16 +263,16 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
               }}
               className={`transition-all duration-300 ${isSliding ? 'transform -translate-x-full opacity-0' : ''}`}
             >
-              <Card className={`border-2 ${colorClass} hover:shadow-lg transition-all duration-200`}>
+              <Card className={`border-2 ${colorClass} hover:shadow-lg dark:hover:shadow-slate-900/50 transition-all duration-200`}>
                 <CardHeader className="pb-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <div className="text-2xl">{icon}</div>
                       <div>
-                        <CardTitle className="text-lg font-semibold text-gray-900">
+                        <CardTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100">
                           {reportType}
                         </CardTitle>
-                        <div className="flex items-center gap-2 text-sm text-gray-600">
+                        <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
                           <Clock className="w-3 h-3" />
                           {formatTimestamp(report.timestamp)}
                           <User className="w-3 h-3 ml-2" />
@@ -215,7 +286,7 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
                         variant="ghost"
                         size="sm"
                         onClick={() => toggleExpanded(reportId)}
-                        className="text-gray-600 hover:text-gray-900"
+                        className="text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
                       >
                         {isExpanded ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         {isExpanded ? 'Collapse' : 'Expand'}
@@ -236,12 +307,12 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
                         <div className="space-y-4 pr-4">
                           {/* Findings */}
                           <div>
-                            <h4 className="font-semibold text-gray-900 mb-2 flex items-center gap-2">
+                            <h4 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
                               <FileText className="w-4 h-4" />
                               Clinical Findings
                             </h4>
-                            <div className="bg-white border border-gray-200 rounded-lg p-3">
-                              <div className="prose prose-sm max-w-none">
+                            <div className="bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg p-3">
+                              <div className="prose prose-sm max-w-none dark:prose-invert">
                                 <ReactMarkdown>
                                   {report.reportContent?.findings || report.reportContent?.summary || report.summary || report.fullReport || 'No findings available'}
                                 </ReactMarkdown>
@@ -251,12 +322,12 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
 
                           {/* Impression */}
                           <div>
-                            <h4 className="font-semibold text-gray-900 mb-2 flex items-center gap-2">
+                            <h4 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
                               <CheckCircle className="w-4 h-4" />
                               Clinical Impression
                             </h4>
-                            <div className="bg-white border border-gray-200 rounded-lg p-3">
-                              <div className="prose prose-sm max-w-none">
+                            <div className="bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg p-3">
+                              <div className="prose prose-sm max-w-none dark:prose-invert">
                                 <ReactMarkdown>
                                   {report.reportContent?.impression || report.reportContent?.summary || report.summary || 'No impression available'}
                                 </ReactMarkdown>
@@ -266,12 +337,12 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
 
                           {/* Recommendations */}
                           <div>
-                            <h4 className="font-semibold text-gray-900 mb-2 flex items-center gap-2">
-                              <CheckCircle className="w-4 h-4" />
+                            <h4 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
+                              <Clock className="w-4 h-4" />
                               Recommendations
                             </h4>
-                            <div className="bg-white border border-gray-200 rounded-lg p-3">
-                              <div className="prose prose-sm max-w-none">
+                            <div className="bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg p-3">
+                              <div className="prose prose-sm max-w-none dark:prose-invert">
                                 <ReactMarkdown>
                                   {report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
                                 </ReactMarkdown>
@@ -281,11 +352,11 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
 
                           {/* Doctor's Context */}
                           {report.doctorThoughtContext && (
-                            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                              <h4 className="font-semibold text-blue-900 mb-2">
+                            <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-700 rounded-lg p-3">
+                              <h4 className="font-semibold text-blue-900 dark:text-blue-300 mb-2">
                                 Doctor's Clinical Reasoning
                               </h4>
-                              <p className="text-sm text-blue-800 italic">
+                              <p className="text-sm text-blue-800 dark:text-blue-200 italic">
                                 "{report.doctorThoughtContext}"
                               </p>
                             </div>
@@ -300,7 +371,7 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
                             variant="outline"
                             size="sm"
                             onClick={() => copyReport(report)}
-                            className="flex items-center gap-2"
+                            className="flex items-center gap-2 border-gray-300 dark:border-slate-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800"
                           >
                             <Copy className="w-4 h-4" />
                             Copy
@@ -309,7 +380,7 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
                             variant="outline"
                             size="sm"
                             onClick={() => downloadReport(report)}
-                            className="flex items-center gap-2"
+                            className="flex items-center gap-2 border-gray-300 dark:border-slate-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800"
                           >
                             <Download className="w-4 h-4" />
                             Download
@@ -319,17 +390,17 @@ ${report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
                     </motion.div>
                   ) : (
                     <div className="space-y-2">
-                      <p className="text-sm text-gray-600 line-clamp-2">
+                      <p className="text-sm text-gray-600 dark:text-gray-300 line-clamp-2">
                         <strong>Findings:</strong> {
                           (report.reportContent?.findings || report.reportContent?.summary || report.summary || report.fullReport || 'No findings available')
                             .substring(0, 150)
                         }...
                       </p>
                       <div className="flex items-center gap-2">
-                        <Badge variant="secondary" className="text-xs">
+                        <Badge variant="secondary" className="text-xs bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-300">
                           {report.reportContent?.report_type || report.reportContent?.type || reportType}
                         </Badge>
-                        <span className="text-xs text-gray-500">
+                        <span className="text-xs text-gray-500 dark:text-gray-400">
                           Click to expand for full report
                         </span>
                       </div>

@@ -5,6 +5,7 @@ import { useShadowModeStore, ReplayState } from '@/shared/state/shadowModeStore'
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { 
   ChevronLeft, 
   ChevronRight, 
@@ -15,9 +16,14 @@ import {
   Brain,
   Stethoscope,
   User,
-  Activity
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  CheckCircle,
+  Lightbulb
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import ReactMarkdown from 'react-markdown';
 
 interface ReplayModeInterfaceProps {
   onExitReplay: () => void;
@@ -37,6 +43,7 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
 
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [autoPlaySpeed, setAutoPlaySpeed] = useState(3000); // 3 seconds
+  const [expandedReports, setExpandedReports] = useState<Set<string>>(new Set());
 
   const currentState = getCurrentReplayState();
   const currentReports = getCurrentStateReports();
@@ -64,19 +71,57 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
     onExitReplay();
   };
 
-  const getStateIcon = (state: ReplayState) => {
-    if (state.type === 'doctor-question') {
-      return <Stethoscope className="w-5 h-5 text-blue-600" />;
+  const toggleReportExpanded = (reportId: string) => {
+    const newExpanded = new Set(expandedReports);
+    if (newExpanded.has(reportId)) {
+      newExpanded.delete(reportId);
     } else {
-      return <User className="w-5 h-5 text-green-600" />;
+      newExpanded.add(reportId);
+    }
+    setExpandedReports(newExpanded);
+  };
+
+  // Reset expanded reports when changing states
+  useEffect(() => {
+    setExpandedReports(new Set());
+  }, [currentReplayStep]);
+
+  const getStateIcon = (state: ReplayState) => {
+    switch (state.type) {
+      case 'doctor-turn':
+        return <Stethoscope className="w-5 h-5 text-blue-600" />;
+      case 'patient-turn':
+        return <User className="w-5 h-5 text-green-600" />;
+      case 'reports-generated':
+        return <FileText className="w-5 h-5 text-gray-600" />;
+      default:
+        return <Activity className="w-5 h-5 text-gray-600" />;
     }
   };
 
   const getStateColor = (state: ReplayState) => {
-    if (state.type === 'doctor-question') {
-      return 'bg-blue-50 border-blue-200 text-blue-800';
-    } else {
-      return 'bg-green-50 border-green-200 text-green-800';
+    switch (state.type) {
+      case 'doctor-turn':
+        return 'bg-blue-50 border-blue-200 text-blue-800';
+      case 'patient-turn':
+        return 'bg-green-50 border-green-200 text-green-800';
+      case 'reports-generated':
+        return 'bg-gray-50 border-gray-200 text-gray-800';
+      default:
+        return 'bg-gray-50 border-gray-200 text-gray-800';
+    }
+  };
+
+  const getStateTitle = (state: ReplayState) => {
+    switch (state.type) {
+      case 'doctor-turn':
+        return 'Doctor Turn';
+      case 'patient-turn':
+        return 'Patient Turn';
+      case 'reports-generated':
+        return 'Reports Generated';
+      default:
+        return 'Unknown State';
     }
   };
 
@@ -198,7 +243,7 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
                 {getStateIcon(currentState)}
                 <div>
                   <CardTitle className="text-lg">
-                    {currentState.type === 'doctor-question' ? 'Doctor Question' : 'Patient Response'}
+                    {getStateTitle(currentState)}
                   </CardTitle>
                   <p className="text-sm text-gray-600">
                     State {currentState.stateNumber} • {new Date(currentState.timestamp).toLocaleString()}
@@ -208,50 +253,38 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
             </CardHeader>
 
             <CardContent className="space-y-4">
-              {/* Doctor Question */}
-              {currentState.doctorQuestion && (
-                <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-700 rounded-lg p-4">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Stethoscope className="w-4 h-4 text-blue-600" />
-                    <h4 className="font-semibold text-blue-900 dark:text-blue-100">Doctor's Question</h4>
-                  </div>
-                  <p className="text-blue-800 dark:text-blue-200">{currentState.doctorQuestion}</p>
-                </div>
-              )}
+              {/* Doctor Turn State - shows Question + Thought + Differential Diagnosis */}
+              {currentState.type === 'doctor-turn' && (
+                <>
+                  {/* Doctor Question */}
+                  {currentState.doctorQuestion && (
+                    <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-700 rounded-lg p-4">
+                      <div className="flex items-center gap-2 mb-2">
+                        <Stethoscope className="w-4 h-4 text-blue-600" />
+                        <h4 className="font-semibold text-blue-900 dark:text-blue-100">Doctor's Question</h4>
+                      </div>
+                      <p className="text-blue-800 dark:text-blue-200">{currentState.doctorQuestion}</p>
+                    </div>
+                  )}
 
-              {/* Doctor Thought */}
-              {currentState.doctorThought && (
-                <div className="bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-700 rounded-lg p-4">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Brain className="w-4 h-4 text-purple-600" />
-                    <h4 className="font-semibold text-purple-900 dark:text-purple-100">Doctor's Clinical Reasoning</h4>
-                  </div>
-                  <p className="text-purple-800 dark:text-purple-200 italic">{currentState.doctorThought}</p>
-                </div>
-              )}
+                  {/* Doctor Thought */}
+                  {currentState.doctorThought && (
+                    <div className="bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-700 rounded-lg p-4">
+                      <div className="flex items-center gap-2 mb-2">
+                        <Brain className="w-4 h-4 text-purple-600" />
+                        <h4 className="font-semibold text-purple-900 dark:text-purple-100">Doctor's Clinical Reasoning</h4>
+                      </div>
+                      <p className="text-purple-800 dark:text-purple-200 italic">{currentState.doctorThought}</p>
+                    </div>
+                  )}
 
-              {/* Patient Response */}
-              {currentState.patientResponse && (
-                <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-700 rounded-lg p-4">
-                  <div className="flex items-center gap-2 mb-2">
-                    <User className="w-4 h-4 text-green-600" />
-                    <h4 className="font-semibold text-green-900 dark:text-green-100">Patient's Response</h4>
-                  </div>
-                  <p className="text-green-800 dark:text-green-200">{currentState.patientResponse}</p>
-                </div>
-              )}
-
-              {/* Differential Diagnosis */}
-              {(currentState.doctorDifferentialDiagnosis || currentState.postResponseDifferentialDiagnosis) && (
-                <div className="bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-700 rounded-lg p-4">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Activity className="w-4 h-4 text-orange-600" />
-                    <h4 className="font-semibold text-orange-900 dark:text-orange-100">Differential Diagnosis</h4>
-                  </div>
-                  
+                  {/* Doctor Differential Diagnosis */}
                   {currentState.doctorDifferentialDiagnosis && (
-                    <div className="mb-3">
-                      <h5 className="font-medium text-orange-800 dark:text-orange-200 mb-2">Pre-Response:</h5>
+                    <div className="bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-700 rounded-lg p-4">
+                      <div className="flex items-center gap-2 mb-2">
+                        <Activity className="w-4 h-4 text-orange-600" />
+                        <h4 className="font-semibold text-orange-900 dark:text-orange-100">Doctor's Differential Diagnosis</h4>
+                      </div>
                       <div className="space-y-1">
                         {currentState.doctorDifferentialDiagnosis.map((diagnosis, index) => (
                           <div key={index} className="flex items-center gap-2">
@@ -266,10 +299,30 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
                       </div>
                     </div>
                   )}
+                </>
+              )}
 
+              {/* Patient Turn State - shows Response + Post-Response Differential Diagnosis */}
+              {currentState.type === 'patient-turn' && (
+                <>
+                  {/* Patient Response */}
+                  {currentState.patientResponse && (
+                    <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-700 rounded-lg p-4">
+                      <div className="flex items-center gap-2 mb-2">
+                        <User className="w-4 h-4 text-green-600" />
+                        <h4 className="font-semibold text-green-900 dark:text-green-100">Patient's Response</h4>
+                      </div>
+                      <p className="text-green-800 dark:text-green-200">{currentState.patientResponse}</p>
+                    </div>
+                  )}
+
+                  {/* Post-Response Differential Diagnosis */}
                   {currentState.postResponseDifferentialDiagnosis && (
-                    <div>
-                      <h5 className="font-medium text-orange-800 dark:text-orange-200 mb-2">Post-Response:</h5>
+                    <div className="bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-700 rounded-lg p-4">
+                      <div className="flex items-center gap-2 mb-2">
+                        <Activity className="w-4 h-4 text-orange-600" />
+                        <h4 className="font-semibold text-orange-900 dark:text-orange-100">Updated Differential Diagnosis</h4>
+                      </div>
                       <div className="space-y-1">
                         {currentState.postResponseDifferentialDiagnosis.map((diagnosis, index) => (
                           <div key={index} className="flex items-center gap-2">
@@ -284,34 +337,130 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
                       </div>
                     </div>
                   )}
-                </div>
+                </>
               )}
 
-              {/* Reports for this state */}
-              {currentReports.length > 0 && (
+              {/* Reports Generated State */}
+              {currentState.type === 'reports-generated' && currentReports.length > 0 && (
                 <div className="bg-gray-50 dark:bg-gray-900/20 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-                  <div className="flex items-center gap-2 mb-2">
+                  <div className="flex items-center gap-2 mb-3">
                     <FileText className="w-4 h-4 text-gray-600" />
                     <h4 className="font-semibold text-gray-900 dark:text-gray-100">
-                      Reports Generated in this State ({currentReports.length})
+                      Reports Generated ({currentReports.length})
                     </h4>
                   </div>
-                  <div className="space-y-2">
-                    {currentReports.map((report, index) => (
-                      <div key={index} className="bg-white dark:bg-gray-800 rounded border p-3">
-                        <div className="flex items-center justify-between">
-                          <span className="font-medium text-gray-900 dark:text-gray-100">
-                            {report.type}
-                          </span>
-                          <Badge variant="secondary" className="text-xs">
-                            {new Date(report.timestamp).toLocaleTimeString()}
-                          </Badge>
+                  <div className="space-y-3">
+                    {currentReports.map((report, index) => {
+                      const reportId = `${report.type}-${report.timestamp}-${index}`;
+                      const isExpanded = expandedReports.has(reportId);
+                      
+                      return (
+                        <div key={index} className="bg-white dark:bg-gray-800 rounded-lg border border-gray-300 dark:border-gray-600 overflow-hidden">
+                          {/* Report Header */}
+                          <div className="p-4">
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="font-semibold text-gray-900 dark:text-gray-100 text-base">
+                                {report.type}
+                              </span>
+                              <Badge variant="secondary" className="text-xs">
+                                {new Date(report.timestamp).toLocaleTimeString()}
+                              </Badge>
+                            </div>
+                            <p className="text-sm text-gray-600 dark:text-gray-400 mb-3">
+                              {report.summary}
+                            </p>
+                            
+                            {/* Expand/Collapse Button */}
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => toggleReportExpanded(reportId)}
+                              className="w-full flex items-center justify-center gap-2"
+                            >
+                              {isExpanded ? (
+                                <>
+                                  <ChevronUp className="w-4 h-4" />
+                                  Collapse Report
+                                </>
+                              ) : (
+                                <>
+                                  <ChevronDown className="w-4 h-4" />
+                                  View Full Report
+                                </>
+                              )}
+                            </Button>
+                          </div>
+
+                          {/* Expanded Report Details */}
+                          <AnimatePresence>
+                            {isExpanded && (
+                              <motion.div
+                                initial={{ opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: 'auto' }}
+                                exit={{ opacity: 0, height: 0 }}
+                                transition={{ duration: 0.3 }}
+                                className="border-t border-gray-200 dark:border-gray-700"
+                              >
+                                <ScrollArea className="max-h-96">
+                                  <div className="p-4 space-y-4">
+                                    {/* Clinical Findings */}
+                                    {report.findings && (
+                                      <div>
+                                        <h5 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
+                                          <FileText className="w-4 h-4 text-blue-600" />
+                                          Clinical Findings
+                                        </h5>
+                                        <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-700 rounded-lg p-3">
+                                          <div className="prose prose-sm max-w-none dark:prose-invert">
+                                            <ReactMarkdown>
+                                              {report.findings}
+                                            </ReactMarkdown>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {/* Clinical Impression */}
+                                    {report.impression && (
+                                      <div>
+                                        <h5 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
+                                          <CheckCircle className="w-4 h-4 text-green-600" />
+                                          Clinical Impression
+                                        </h5>
+                                        <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-700 rounded-lg p-3">
+                                          <div className="prose prose-sm max-w-none dark:prose-invert">
+                                            <ReactMarkdown>
+                                              {report.impression}
+                                            </ReactMarkdown>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {/* Recommendations */}
+                                    {report.recommendations && (
+                                      <div>
+                                        <h5 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
+                                          <Lightbulb className="w-4 h-4 text-amber-600" />
+                                          Recommendations
+                                        </h5>
+                                        <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg p-3">
+                                          <div className="prose prose-sm max-w-none dark:prose-invert">
+                                            <ReactMarkdown>
+                                              {report.recommendations}
+                                            </ReactMarkdown>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                </ScrollArea>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
                         </div>
-                        <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                          {report.summary}
-                        </p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
