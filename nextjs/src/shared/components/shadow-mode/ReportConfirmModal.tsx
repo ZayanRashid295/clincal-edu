@@ -18,7 +18,7 @@ export default function ReportConfirmModal({ currentCase }: { currentCase: any }
           <button
             className="btn"
             disabled={isAdvancing}
-            onClick={() => advanceState({ action: "finalizeWithoutReports", currentCase })}
+            onClick={() => advanceState({ action: "advanceCycle", currentCase })}
           >
             Skip
           </button>

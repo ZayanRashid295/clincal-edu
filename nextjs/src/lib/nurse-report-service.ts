@@ -140,8 +140,8 @@ Make the report detailed, professional, and consistent with the case data.`,
       return reportData
     } catch (error) {
       console.error("❌ [NURSE REPORT SERVICE] Error generating nurse report:")
-      console.error("- Error Type:", error?.constructor?.name)
-      console.error("- Error Message:", error?.message)
+      console.error("- Error Type:", error instanceof Error ? error.constructor.name : typeof error)
+      console.error("- Error Message:", error instanceof Error ? error.message : String(error))
       console.error("- Falling back to generated report...")
       
       // Return fallback data based on the case

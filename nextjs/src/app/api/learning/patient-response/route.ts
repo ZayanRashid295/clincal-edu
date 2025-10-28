@@ -23,7 +23,6 @@ export async function POST(request: NextRequest) {
 
     const { text } = await generateText({
       model: openai("gpt-4o-mini"),
-      maxTokens: 100,
       system: `You are a patient with ${disease}. You are the TRUTH SOURCE - you know your exact condition and all associated symptoms, history, and lab results.
 
 Your profile:

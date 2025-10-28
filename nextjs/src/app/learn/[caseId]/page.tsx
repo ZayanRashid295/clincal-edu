@@ -15,6 +15,7 @@ export interface LearningSession {
   conversation: any[]
   isComplete: boolean
   createdAt: string
+  updatedAt: string
 }
 
 export default function LearningPage() {
@@ -72,9 +73,14 @@ export default function LearningPage() {
     }
 
     if (existingSession) {
+      // Ensure updatedAt exists for backward compatibility
+      if (!existingSession.updatedAt) {
+        existingSession.updatedAt = existingSession.createdAt || new Date().toISOString()
+      }
       setSession(existingSession)
     } else {
       // Create new learning session
+      const now = new Date().toISOString()
       const newSession: LearningSession = {
         id: `learn_${caseId}`,
         caseId,
@@ -82,7 +88,8 @@ export default function LearningPage() {
         patientProfile: medicalCase.patientProfile,
         conversation: [],
         isComplete: false,
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       }
       setSession(newSession)
       localStorage.setItem(`learn_${caseId}`, JSON.stringify(newSession))

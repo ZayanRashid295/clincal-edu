@@ -70,7 +70,6 @@ Generate a comprehensive nursing report that includes:
 5. Practice recommendations
 
 Make it realistic and educational for medical training.`,
-      maxTokens: 1000,
       temperature: 0.7,
     })
 

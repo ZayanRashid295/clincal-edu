@@ -20,7 +20,10 @@ import {
   ChevronDown,
   ChevronUp,
   CheckCircle,
-  Lightbulb
+  Lightbulb,
+  ClipboardList,
+  Pill,
+  FlaskConical
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
@@ -94,6 +97,12 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
         return <User className="w-5 h-5 text-green-600" />;
       case 'reports-generated':
         return <FileText className="w-5 h-5 text-gray-600" />;
+      case 'soap-note':
+        return <ClipboardList className="w-5 h-5 text-purple-600" />;
+      case 'prescription':
+        return <Pill className="w-5 h-5 text-pink-600" />;
+      case 'report':
+        return <FlaskConical className="w-5 h-5 text-indigo-600" />;
       default:
         return <Activity className="w-5 h-5 text-gray-600" />;
     }
@@ -107,6 +116,12 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
         return 'bg-green-50 border-green-200 text-green-800';
       case 'reports-generated':
         return 'bg-gray-50 border-gray-200 text-gray-800';
+      case 'soap-note':
+        return 'bg-purple-50 border-purple-200 text-purple-800';
+      case 'prescription':
+        return 'bg-pink-50 border-pink-200 text-pink-800';
+      case 'report':
+        return 'bg-indigo-50 border-indigo-200 text-indigo-800';
       default:
         return 'bg-gray-50 border-gray-200 text-gray-800';
     }
@@ -120,6 +135,12 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
         return 'Patient Turn';
       case 'reports-generated':
         return 'Reports Generated';
+      case 'soap-note':
+        return 'SOAP Note';
+      case 'prescription':
+        return 'Patient Prescription';
+      case 'report':
+        return `Test Report: ${state.reportType || 'Medical Test'}`;
       default:
         return 'Unknown State';
     }
@@ -462,6 +483,122 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {/* SOAP Note State */}
+              {currentState.type === 'soap-note' && currentState.soapNote && (
+                <div className="bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-700 rounded-lg p-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <ClipboardList className="w-5 h-5 text-purple-600" />
+                    <h4 className="font-semibold text-purple-900 dark:text-purple-100 text-lg">
+                      SOAP Note (Subjective, Objective, Assessment, Plan)
+                    </h4>
+                  </div>
+                  <ScrollArea className="max-h-[600px]">
+                    <div className="prose prose-sm max-w-none dark:prose-invert bg-white dark:bg-gray-800 rounded-lg p-4">
+                      <ReactMarkdown>
+                        {currentState.soapNote}
+                      </ReactMarkdown>
+                    </div>
+                  </ScrollArea>
+                </div>
+              )}
+
+              {/* Prescription State */}
+              {currentState.type === 'prescription' && currentState.prescription && (
+                <div className="bg-pink-50 dark:bg-pink-900/20 border border-pink-200 dark:border-pink-700 rounded-lg p-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Pill className="w-5 h-5 text-pink-600" />
+                    <h4 className="font-semibold text-pink-900 dark:text-pink-100 text-lg">
+                      Patient Prescription
+                    </h4>
+                  </div>
+                  <ScrollArea className="max-h-[600px]">
+                    <div className="prose prose-sm max-w-none dark:prose-invert bg-white dark:bg-gray-800 rounded-lg p-4">
+                      <ReactMarkdown>
+                        {currentState.prescription}
+                      </ReactMarkdown>
+                    </div>
+                  </ScrollArea>
+                </div>
+              )}
+
+              {/* Individual Report State (Final Reports from SOAP Plan) */}
+              {currentState.type === 'report' && currentState.reportContent && (
+                <div className="bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-700 rounded-lg p-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <FlaskConical className="w-5 h-5 text-indigo-600" />
+                    <h4 className="font-semibold text-indigo-900 dark:text-indigo-100 text-lg">
+                      {currentState.reportType || 'Medical Test Report'}
+                    </h4>
+                  </div>
+                  <ScrollArea className="max-h-[600px]">
+                    <div className="bg-white dark:bg-gray-800 rounded-lg p-4 space-y-4">
+                      {/* If we have a report in the reports array, show structured view */}
+                      {currentReports.length > 0 && currentReports[0].findings && (
+                        <>
+                          {/* Clinical Findings */}
+                          <div>
+                            <h5 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
+                              <FileText className="w-4 h-4 text-blue-600" />
+                              Clinical Findings
+                            </h5>
+                            <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-700 rounded-lg p-3">
+                              <div className="prose prose-sm max-w-none dark:prose-invert">
+                                <ReactMarkdown>
+                                  {currentReports[0].findings}
+                                </ReactMarkdown>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Clinical Impression */}
+                          {currentReports[0].impression && (
+                            <div>
+                              <h5 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
+                                <CheckCircle className="w-4 h-4 text-green-600" />
+                                Clinical Impression
+                              </h5>
+                              <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-700 rounded-lg p-3">
+                                <div className="prose prose-sm max-w-none dark:prose-invert">
+                                  <ReactMarkdown>
+                                    {currentReports[0].impression}
+                                  </ReactMarkdown>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Recommendations */}
+                          {currentReports[0].recommendations && (
+                            <div>
+                              <h5 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
+                                <Lightbulb className="w-4 h-4 text-amber-600" />
+                                Recommendations
+                              </h5>
+                              <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg p-3">
+                                <div className="prose prose-sm max-w-none dark:prose-invert">
+                                  <ReactMarkdown>
+                                    {currentReports[0].recommendations}
+                                  </ReactMarkdown>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      )}
+                      
+                      {/* Fallback to reportContent if no structured report */}
+                      {(!currentReports.length || !currentReports[0].findings) && (
+                        <div className="prose prose-sm max-w-none dark:prose-invert">
+                          <ReactMarkdown>
+                            {currentState.reportContent}
+                          </ReactMarkdown>
+                        </div>
+                      )}
+                    </div>
+                  </ScrollArea>
                 </div>
               )}
             </CardContent>

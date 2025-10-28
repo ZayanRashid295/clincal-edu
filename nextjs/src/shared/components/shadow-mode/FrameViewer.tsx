@@ -26,10 +26,10 @@ export default function FrameViewer() {
           <div>{frame.doctorThought}</div>
         </div>
       )}
-      {frame.differentialDiagnosis && (
+      {frame.doctorDifferentialDiagnosis && (
         <div className="rounded border p-3">
           <div className="font-semibold mb-1">Differential (pre-response)</div>
-          <div>{frame.differentialDiagnosis}</div>
+          <div>{frame.doctorDifferentialDiagnosis}</div>
         </div>
       )}
       {frame.patientResponse && (
@@ -44,11 +44,11 @@ export default function FrameViewer() {
           <div>{frame.postResponseDifferentialDiagnosis}</div>
         </div>
       )}
-      {frame.generatedReports && frame.generatedReports.length > 0 && (
+      {frame.reports && frame.reports.length > 0 && (
         <div className="rounded border p-3">
           <div className="font-semibold mb-1">Reports</div>
           <ul className="list-disc pl-5">
-            {frame.generatedReports.map((r, i) => (
+            {frame.reports.map((r, i) => (
               <li key={i}>
                 <span className="font-medium">{r.type}</span>: {r.summary}
               </li>

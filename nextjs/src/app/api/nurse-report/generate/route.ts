@@ -59,9 +59,9 @@ export async function POST(request: NextRequest) {
 
   } catch (error) {
     console.error("❌ [NURSE REPORT API] Error generating nurse report:")
-    console.error("- Error Type:", error?.constructor?.name)
-    console.error("- Error Message:", error?.message)
-    console.error("- Error Stack:", error?.stack)
+    console.error("- Error Type:", error instanceof Error ? error.constructor.name : typeof error)
+    console.error("- Error Message:", error instanceof Error ? error.message : String(error))
+    console.error("- Error Stack:", error instanceof Error ? error.stack : 'N/A')
     
     return NextResponse.json(
       { 

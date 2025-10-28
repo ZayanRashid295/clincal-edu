@@ -49,8 +49,8 @@ class CompleteContextService {
       console.log('🔍 [COMPLETE CONTEXT SERVICE] Getting complete context for patient:', effectivePatientId)
       
       // Get patient context with error handling
-      let patientContext
-      let existingReports = []
+      let patientContext: any
+      let existingReports: any[] = []
       
       try {
         patientContext = contextManager.getPatientContext(effectivePatientId, patientName)
@@ -310,7 +310,7 @@ Respond as the patient with your condition. You know your exact condition and al
       })
     }
     
-    return [...new Set(symptoms)] // Remove duplicates
+    return Array.from(new Set(symptoms)) // Remove duplicates
   }
 
   /**

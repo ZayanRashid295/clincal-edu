@@ -30,7 +30,7 @@ export interface ReplayState {
   id: string;
   stateNumber: number;
   timestamp: string;
-  type: 'doctor-turn' | 'patient-turn' | 'reports-generated';
+  type: 'doctor-turn' | 'patient-turn' | 'reports-generated' | 'soap-note' | 'prescription' | 'report';
   
   // Doctor Turn State (Question + Thought + Differential Diagnosis)
   doctorQuestion?: string;
@@ -41,7 +41,17 @@ export interface ReplayState {
   patientResponse?: string;
   postResponseDifferentialDiagnosis?: any[];
   
-  // Reports generated in this specific state
+  // SOAP Note State
+  soapNote?: string;
+  
+  // Prescription State
+  prescription?: string;
+  
+  // Individual Report State (for final reports generated from SOAP Plan)
+  reportType?: string;
+  reportContent?: string;
+  
+  // Reports generated in this specific state (legacy)
   reports: Report[];
   
   // Navigation state

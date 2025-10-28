@@ -23,10 +23,8 @@ export async function POST(request: NextRequest) {
     const effectiveReports = Array.isArray(reports) ? reports : [];
     
     const reportsContextBlock = effectiveReports.length > 0 ? `
-EXISTING GENERATED REPORTS (DO NOT REQUEST AGAIN UNLESS NEW FINDINGS NEEDED):
+EXISTING GENERATED REPORTS (available for your clinical reasoning):
 ${effectiveReports.map((r: any) => `- ${r.type}: ${r.summary || r.fullReport || ''}`).join('\n')}
-
-Avoid suggesting duplicate tests unless you explicitly need new data.
 ` : ''
 
     const patientBlock = `PATIENT
@@ -41,25 +39,25 @@ ${conversationText || 'No prior turns.'}`
 
     const rulesBlock = `CLINICAL REASONING GUIDELINES
 1) You DO NOT know the diagnosis; reason step-by-step with clinical discipline.
-2) ALWAYS consider existing reports; DO NOT suggest the same test again unless you need a different modality or follow-up with a clear justification.
-3) Prefer low-cost, high-yield next steps, but prioritize patient safety and diagnostic accuracy.
-4) Be concise but comprehensive - provide 2 lines of focused clinical reasoning.
-5) Never reveal hidden ground-truth; infer only from provided context.
-6) Build on previous reasoning - avoid repeating the same clinical observations.
-7) Focus on NEW information or evolving clinical picture.
-8) Consider differential diagnoses and their likelihood based on current findings.
-9) Think like an experienced clinician - use your medical knowledge effectively.
-10) Synthesize all available data (conversation, patient info, reports) into focused insights.`
+2) Consider all existing reports and integrate them into your clinical reasoning.
+3) Be concise but comprehensive - provide 2 lines of focused clinical reasoning.
+4) Never reveal hidden ground-truth; infer only from provided context.
+5) Build on previous reasoning - avoid repeating the same clinical observations.
+6) Focus on NEW information or evolving clinical picture.
+7) Consider differential diagnoses and their likelihood based on current findings.
+8) Think like an experienced clinician - use your medical knowledge effectively.
+9) Synthesize all available data (conversation, patient info, reports) into focused insights.
+10) Continue the conversation until you are confident you can diagnose the patient.`
 
     const outputFormatBlock = `OUTPUT FORMAT (JSON format)
 You must respond with a valid JSON object in this exact format:
 {
   "reasoning": "Provide exactly 2 lines of focused clinical reasoning that synthesizes the patient's presentation, symptoms, available test results, and conversation history. Be concise but comprehensive in your analysis.",
-  "suggestedTests": "comma-separated test names ONLY IF NEW tests are warranted (otherwise write 'None'). Each must be justified with clear clinical reasoning.",
   "redFlags": "List any concerning symptoms, vital signs, or clinical findings that require immediate attention."
 }
 
-CRITICAL: Respond ONLY with valid JSON. No additional text, explanations, or formatting outside the JSON object.`
+CRITICAL: Respond ONLY with valid JSON. No additional text, explanations, or formatting outside the JSON object.
+NOTE: DO NOT suggest tests here. Test ordering will be handled separately after diagnosis is complete.`
 
     const systemPrompt = `You are an experienced, board-certified physician. Generate focused 2-line clinical reasoning that synthesizes all available patient data.
 
@@ -99,7 +97,6 @@ IMPORTANT: Provide exactly 2 lines of focused clinical reasoning that considers 
       // Fallback to plain text format
       parsedThought = {
         reasoning: rawResponse,
-        suggestedTests: "None",
         redFlags: "None"
       };
     }
@@ -109,7 +106,6 @@ IMPORTANT: Provide exactly 2 lines of focused clinical reasoning that considers 
     return NextResponse.json({
       success: true,
       thought: parsedThought.reasoning,
-      suggestedTests: parsedThought.suggestedTests,
       redFlags: parsedThought.redFlags,
       fullResponse: parsedThought
     })

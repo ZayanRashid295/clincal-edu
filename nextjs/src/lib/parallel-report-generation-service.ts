@@ -10,6 +10,15 @@ export interface ReportGenerationRequest {
     gender: string;
     medicalHistory?: string;
     vitals?: any;
+    chiefComplaint?: string;
+    symptoms?: string[];
+    disease?: string;
+    pastMedicalHistory?: string;
+    familyHistory?: string;
+    socialHistory?: string;
+    medications?: string;
+    allergies?: string;
+    physicalExam?: string;
   };
   conversationContext: any[];
   doctorThought: string;

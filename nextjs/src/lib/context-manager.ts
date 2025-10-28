@@ -143,8 +143,7 @@ Keep the summary under 200 words and use medical terminology appropriately.`,
 ${reportText}
 
 Provide a concise clinical summary focusing on key findings and their significance.`,
-        temperature: 0.3,
-        maxTokens: 300
+        temperature: 0.3
       })
 
       return {
@@ -302,7 +301,7 @@ Reference these findings in your clinical reasoning and only suggest NEW tests.`
         const saved = localStorage.getItem(`patientContext_${patientId}`)
         if (saved) {
           const context = JSON.parse(saved)
-          this.contexts.set(patientId, context)
+          globalContextStore.set(patientId, context)
           console.log('📂 [CONTEXT MANAGER] Loaded from localStorage for patient:', patientId)
           return context
         }
@@ -311,7 +310,7 @@ Reference these findings in your clinical reasoning and only suggest NEW tests.`
       }
     } else {
       // Server-side: context is already in memory Map
-      const context = this.contexts.get(patientId)
+      const context = globalContextStore.get(patientId)
       if (context) {
         console.log('📂 [CONTEXT MANAGER] Loaded from memory for patient:', patientId)
         return context

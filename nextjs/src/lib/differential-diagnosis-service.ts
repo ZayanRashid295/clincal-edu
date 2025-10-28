@@ -42,7 +42,6 @@ class DifferentialDiagnosisService {
       
       const { text } = await generateText({
         model: openai("gpt-4o-mini"),
-        maxTokens: 500,
         system: `You are an expert medical diagnostician analyzing a patient case in real-time. Based on the conversation history, patient information, and nurse report, generate a differential diagnosis with updated probabilities.
 
 Patient Information:

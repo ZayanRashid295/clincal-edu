@@ -21,6 +21,7 @@ import ReactMarkdown from 'react-markdown';
 
 interface GeneratedReport {
   id: string;
+  type?: string; // Alternative to reportType
   reportType: string;
   reportContent: {
     findings?: string;

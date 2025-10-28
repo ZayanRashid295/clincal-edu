@@ -5,11 +5,12 @@ import { openai } from '@ai-sdk/openai'
 export async function POST(request: NextRequest) {
   try {
     console.log('🔍 [DOCTOR QUESTION API] Starting doctor question generation...')
-    const { currentCase, patientInfo, reports = [], conversation = [] } = await request.json()
+    const { currentCase, patientInfo, reports = [], conversation = [], isConclusion = false, instruction = '' } = await request.json()
     console.log('📋 [DOCTOR QUESTION API] Request data:', { 
       hasCase: !!currentCase,
       reportsCount: Array.isArray(reports) ? reports.length : 0,
-      conversationLength: Array.isArray(conversation) ? conversation.length : 0
+      conversationLength: Array.isArray(conversation) ? conversation.length : 0,
+      isConclusion
     })
 
     // Ensure API key is available
@@ -31,6 +32,41 @@ Use these reports when reasoning and avoid asking to generate them again unless 
     // Build conversation context
     const conversationContext = conversation.map((msg: any) => `${msg.role}: ${msg.content}`).join("\n")
     
+    // Handle conclusion generation differently
+    if (isConclusion) {
+      console.log('🎬 [DOCTOR QUESTION API] Generating conclusion statement...')
+      
+      const { text } = await generateText({
+        model: openai("gpt-4o"),
+        system: `You are an experienced doctor who has just completed a comprehensive patient interview.
+
+Patient Profile:
+- Name: ${patientInfo?.name || 'Patient'}
+- Age: ${patientInfo?.age || 'Unknown'}
+- Gender: ${patientInfo?.gender || 'Unknown'}
+- Chief Complaint: ${currentCase?.chiefComplaint || 'N/A'}
+
+Full conversation:
+${conversationContext}
+
+${instruction || 'You have gathered sufficient clinical information to make a diagnosis. Generate a brief, professional conclusion statement (2-3 sentences) that:'}
+- Acknowledges the comprehensive information gathered during the interview
+- References specific key symptoms or findings discussed
+- Expresses readiness to formulate a clinical assessment
+- Maintains an empathetic, professional tone
+- Does NOT ask any more questions
+
+Example format: "Thank you for providing such detailed information about [key symptoms]. Based on what you've shared about [relevant findings], I have sufficient clinical data to formulate a comprehensive assessment of your condition. Let me now conclude our consultation with a detailed evaluation."`,
+        prompt: `Generate a conclusion statement for this patient interview.`,
+        temperature: 0.7,
+      })
+
+      const conclusion = text.trim()
+      console.log('✅ [DOCTOR QUESTION API] Generated conclusion:', conclusion)
+      return NextResponse.json({ question: conclusion })
+    }
+    
+    // Regular question generation
     const { text } = await generateText({
       model: openai("gpt-4o-mini"),
       system: `You are an experienced doctor conducting a patient interview for educational purposes. You do NOT know the patient's diagnosis - you must investigate and deduce it through questioning.

@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import ReactMarkdown from "react-markdown";
+import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -32,6 +33,8 @@ import {
   conversationTerminationService,
   type TerminationDecision,
 } from "@/shared/services/learning/conversation-termination.service";
+import { soapPlanParserService } from "@/shared/services/learning/soap-plan-parser.service";
+import { parallelReportGenerationService as soapReportGenerationService } from "@/shared/services/learning/parallel-report-generation.service";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -48,6 +51,8 @@ import {
   AlertCircle,
   AlertTriangle,
   Sparkles,
+  Pill,
+  FlaskConical,
   BookOpen,
   Brain,
   Star,
@@ -117,88 +122,6 @@ export function EnhancedLearningInterface({
   // AI Supervisor state
   const [aiSupervisorEnabled, setAiSupervisorEnabled] = useState<boolean>(true);
   const [supervisorInterventions, setSupervisorInterventions] = useState<any[]>([]);
-
-  // Handle suggested tests from JSON response
-  const handleSuggestedTestsFromJSON = async (
-    suggestedTests: string,
-    conversationHistory: any[],
-    doctorThought: string
-  ) => {
-    try {
-      console.log("🔍 [JSON TEST HANDLER] Processing suggested tests:", suggestedTests);
-      
-      // Parse comma-separated test names
-      const testNames = suggestedTests
-        .split(',')
-        .map(test => test.trim())
-        .filter(test => test && test !== "None" && test !== "");
-      
-      console.log("🔍 [JSON TEST HANDLER] Parsed test names:", testNames);
-      
-      if (testNames.length === 0) {
-        console.log("🔍 [JSON TEST HANDLER] No valid test names found");
-        return;
-      }
-      
-      // Get patient ID for duplicate checking
-      const patientId = session?.caseId || medicalCase?.id || `patient-${Date.now()}`;
-      
-      // Check for duplicates and filter out already available tests
-      const filteredTests: DetectedTest[] = [];
-      const duplicateNotes: string[] = [];
-      
-      for (const testName of testNames) {
-        try {
-          const duplicateCheck = await duplicateTestPreventionService.checkForDuplicate({
-            testType: testName,
-            patientId,
-            specificTestName: testName
-          });
-          
-          if (duplicateCheck.isDuplicate) {
-            console.log(`🚫 [DUPLICATE PREVENTION] Preventing duplicate ${testName} request`);
-            duplicateNotes.push(duplicateCheck.systemNote || `[SYSTEM NOTE: ${testName} report already available in patient records.]`);
-          } else {
-            console.log(`✅ [DUPLICATE PREVENTION] ${testName} is available for generation`);
-            filteredTests.push({
-              type: testName,
-              category: 'other' as const,
-              confidence: 0.9, // High confidence since it came from doctor's thought
-              originalText: `Suggested by doctor's clinical reasoning`
-            });
-          }
-        } catch (error) {
-          console.error(`❌ [DUPLICATE PREVENTION] Error checking ${testName}:`, error);
-          // If duplicate check fails, allow the test to proceed
-          filteredTests.push({
-            type: testName,
-            category: 'other' as const,
-            confidence: 0.9,
-            originalText: `Suggested by doctor's clinical reasoning`
-          });
-        }
-      }
-      
-      if (filteredTests.length > 0) {
-        console.log("🔍 [JSON TEST HANDLER] ✅ Filtered tests ready for generation:", filteredTests);
-        
-        // Set the doctor's thought for the popup
-        setCurrentDoctorThought(doctorThought);
-        
-        // Show smart popup for user selection instead of auto-generating
-        console.log("🔍 [JSON TEST HANDLER] Showing smart popup for user selection");
-        setDetectedTests(filteredTests);
-        setShowSmartReportPopup(true);
-        setConversationPaused(true);
-        console.log("🔍 [JSON TEST HANDLER] Popup state set - should show popup now");
-      } else {
-        console.log("🔍 [JSON TEST HANDLER] All suggested tests were duplicates or filtered out");
-      }
-      
-    } catch (error) {
-      console.error("❌ [JSON TEST HANDLER] Error processing suggested tests:", error);
-    }
-  };
   
   // Nurse Report state
   const [nurseReportData, setNurseReportData] = useState<any>(null);
@@ -344,7 +267,61 @@ export function EnhancedLearningInterface({
         }
       }
       
-      console.log(`🔍 [REPLAY DEBUG] Generated ${stateNumber - 1} total states`);
+      // Add SOAP Note state if available
+      if (soapNote) {
+        const soapState = {
+          id: `state-${stateNumber}-${Date.now()}`,
+          stateNumber,
+          timestamp: new Date().toISOString(),
+          type: 'soap-note' as const,
+          soapNote: soapNote,
+          reports: [],
+          canGoBack: stateNumber > 1,
+          canGoForward: true
+        };
+        addReplayState(soapState);
+        console.log(`🔍 [REPLAY DEBUG] Added SOAP note state ${stateNumber}`);
+        stateNumber++;
+      }
+      
+      // Add Prescription state if available
+      if (prescription) {
+        const prescriptionState = {
+          id: `state-${stateNumber}-${Date.now()}`,
+          stateNumber,
+          timestamp: new Date().toISOString(),
+          type: 'prescription' as const,
+          prescription: prescription,
+          reports: [],
+          canGoBack: stateNumber > 1,
+          canGoForward: true
+        };
+        addReplayState(prescriptionState);
+        console.log(`🔍 [REPLAY DEBUG] Added prescription state ${stateNumber}`);
+        stateNumber++;
+      }
+      
+      // Add individual report states for final reports
+      if (finalReports && finalReports.length > 0) {
+        for (const report of finalReports) {
+          const reportState = {
+            id: `state-${stateNumber}-${Date.now()}`,
+            stateNumber,
+            timestamp: report.timestamp || new Date().toISOString(),
+            type: 'report' as const,
+            reportType: report.type,
+            reportContent: report.fullReport || report.summary,
+            reports: [report],
+            canGoBack: stateNumber > 1,
+            canGoForward: true
+          };
+          addReplayState(reportState);
+          console.log(`🔍 [REPLAY DEBUG] Added final report state ${stateNumber}: ${report.type}`);
+          stateNumber++;
+        }
+      }
+      
+      console.log(`🔍 [REPLAY DEBUG] Generated ${stateNumber - 1} total states (including SOAP, Prescription, and Final Reports)`);
       
       // Debug: Check the actual replay states array
       const finalReplayStates = useShadowModeStore.getState().replayStates;
@@ -1086,6 +1063,22 @@ export function EnhancedLearningInterface({
   const [showDiagnosisModal, setShowDiagnosisModal] = useState(false);
   const [sessionStartTime, setSessionStartTime] = useState<Date>(new Date());
   const [currentDuration, setCurrentDuration] = useState<string>("0:00");
+  
+  // SOAP Note and Prescription states
+  const [soapNote, setSoapNote] = useState<string>('');
+  const [prescription, setPrescription] = useState<string>('');
+  const [finalReports, setFinalReports] = useState<Report[]>([]);
+  const [isGeneratingSOAP, setIsGeneratingSOAP] = useState(false);
+  const [isGeneratingPrescription, setIsGeneratingPrescription] = useState(false);
+  const [isGeneratingFinalReports, setIsGeneratingFinalReports] = useState(false);
+  const [showConcludeButton, setShowConcludeButton] = useState(false);
+  const [showSOAPModal, setShowSOAPModal] = useState(false);
+  const [showPrescriptionModal, setShowPrescriptionModal] = useState(false);
+  const [currentReportIndex, setCurrentReportIndex] = useState(0);
+  const [extractedTestNames, setExtractedTestNames] = useState<string[]>([]);
+  const [viewingDocumentType, setViewingDocumentType] = useState<'soap' | 'prescription' | 'report' | null>(null);
+  const [viewingReportIndex, setViewingReportIndex] = useState(0);
+  const [isViewingIndividualReport, setIsViewingIndividualReport] = useState(false);
   const speechQueueRef = useRef<
     Array<{ text: string; voice: "doctor" | "patient"; messageId?: string; speechStartTime?: number }>
   >([]);
@@ -1681,10 +1674,8 @@ export function EnhancedLearningInterface({
               checkConversationTermination(updatedConversation).then(
                 (shouldTerminate) => {
               if (shouldTerminate) {
-                    console.log("Conversation terminated - diagnosis ready");
-                    setIsDiagnosisReady(true);
-                    setShowDiagnosisModal(true);
-                    setConversationStatus("diagnosis-ready");
+                    console.log("✅ Conversation terminated - conclusion message added, 'Conclude' button will appear");
+                    // State updates (showConcludeButton, etc.) are handled inside generateFinalDoctorConclusion
                     return; // Stop the conversation flow
               }
               
@@ -2418,6 +2409,304 @@ export function EnhancedLearningInterface({
       }
   };
 
+  // Generate SOAP Note and Prescription (triggered by Conclude button)
+  const handleConcludeConversation = async () => {
+    try {
+      console.log('📋 [CONCLUDE] Starting SOAP note and prescription generation...');
+      setShowConcludeButton(false);
+      
+      // Step 1: Generate SOAP Note
+      setIsGeneratingSOAP(true);
+      
+      // Extract vitals from various possible locations
+      let vitalsData = {};
+      if (medicalCase?.nurseReport?.vitals && Object.keys(medicalCase.nurseReport.vitals).length > 0) {
+        vitalsData = medicalCase.nurseReport.vitals;
+      } else if (medicalCase?.vitals && Object.keys(medicalCase.vitals).length > 0) {
+        vitalsData = medicalCase.vitals;
+      } else if (medicalCase?.vitalSigns && Object.keys(medicalCase.vitalSigns).length > 0) {
+        vitalsData = medicalCase.vitalSigns;
+      }
+      
+      console.log('📊 [SOAP GENERATION] Extracted vitals:', vitalsData);
+      
+      const soapResponse = await fetch('/api/learning/generate-soap-note', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientInfo: {
+            name: medicalCase?.patientProfile?.name || 'Patient',
+            age: medicalCase?.patientProfile?.age || medicalCase?.age || 'Unknown',
+            gender: medicalCase?.patientProfile?.gender || medicalCase?.gender || 'Unknown',
+            occupation: medicalCase?.patientProfile?.occupation || medicalCase?.occupation || 'Not specified',
+            chiefComplaint: medicalCase?.chiefComplaint || medicalCase?.patientProfile?.chiefComplaint || 'Not specified',
+            symptoms: medicalCase?.symptoms || medicalCase?.patientProfile?.symptoms || [],
+            vitals: vitalsData,
+            allergies: medicalCase?.patientProfile?.allergies || 'NKDA',
+            medicalHistory: medicalCase?.patientProfile?.medicalHistory || medicalCase?.medicalHistory || 'Not specified'
+          },
+          conversation: session.conversation,
+          doctorThoughts: doctorThoughts,
+          differentialDiagnosis: differentialDiagnosis,
+          currentCase: medicalCase,
+          reports: getAllReports()
+        })
+      });
+
+      if (!soapResponse.ok) {
+        throw new Error('Failed to generate SOAP note');
+      }
+
+      const soapData = await soapResponse.json();
+      const generatedSOAP = soapData.soapNote;
+      
+      console.log('✅ [SOAP GENERATION] SOAP note generated successfully');
+      console.log('📄 [SOAP GENERATION] SOAP note length:', generatedSOAP?.length || 0);
+      
+      setSoapNote(generatedSOAP);
+      setIsGeneratingSOAP(false);
+      setShowSOAPModal(true);
+      
+      console.log('🎯 [SOAP MODAL] showSOAPModal set to TRUE, soapNote set');
+
+      // Step 2: Extract primary diagnosis from SOAP note
+      const diagnosisMatch = soapData.soapNote.match(/\*\*ASSESSMENT:\*\*[\s\S]*?Primary diagnosis[:\s]+(.*?)(?:\n|with|$)/i);
+      const primaryDiagnosis = diagnosisMatch ? diagnosisMatch[1].trim() : 'Clinical diagnosis based on assessment';
+
+      // Step 3: Generate Prescription
+      setIsGeneratingPrescription(true);
+      const prescriptionResponse = await fetch('/api/learning/generate-prescription', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientInfo: {
+            name: medicalCase?.patientProfile?.name || 'Patient',
+            age: medicalCase?.patientProfile?.age || medicalCase?.age || 'Unknown',
+            gender: medicalCase?.patientProfile?.gender || medicalCase?.gender || 'Unknown',
+            weight: medicalCase?.patientProfile?.weight || 'Not specified',
+            allergies: medicalCase?.patientProfile?.allergies || 'NKDA'
+          },
+          soapNote: soapData.soapNote,
+          diagnosis: primaryDiagnosis,
+          currentCase: medicalCase
+        })
+      });
+
+      if (!prescriptionResponse.ok) {
+        throw new Error('Failed to generate prescription');
+      }
+
+      const prescriptionData = await prescriptionResponse.json();
+      setPrescription(prescriptionData.prescription);
+      setIsGeneratingPrescription(false);
+      
+      console.log('✅ [PRESCRIPTION GENERATION] Prescription generated successfully');
+
+      // Step 4: Parse Plan section and extract test names (but don't generate reports yet)
+      const testNames = soapPlanParserService.parseTestsFromPlan(soapData.soapNote);
+      console.log('🔬 [TEST EXTRACTION] Extracted tests from SOAP Plan:', testNames);
+      setExtractedTestNames(testNames); // Store for later when "Generate Reports" is clicked
+
+      // Show the combined SOAP + Prescription modal
+      setShowSOAPModal(true);
+
+      console.log('✅ [CONCLUDE] SOAP and Prescription generated successfully. Both now displayed in modal.');
+
+    } catch (error) {
+      console.error('❌ [CONCLUDE] Error:', error);
+      setIsGeneratingSOAP(false);
+      setIsGeneratingPrescription(false);
+      setIsGeneratingFinalReports(false);
+      setShowConcludeButton(true); // Re-show button on error
+    }
+  };
+  
+  // Generate medical test reports (triggered by button in SOAP modal)
+  const handleGenerateReports = async () => {
+    try {
+      console.log('🔬 [GENERATE REPORTS] Starting medical test report generation...');
+      console.log('🔬 [GENERATE REPORTS] Test names to generate:', extractedTestNames);
+      
+      if (extractedTestNames.length === 0) {
+        console.log('⚠️ [GENERATE REPORTS] No tests found in SOAP Plan. Skipping report generation.');
+        // Still show prescription modal
+        setShowSOAPModal(false);
+        setShowPrescriptionModal(true);
+        return;
+      }
+
+      setIsGeneratingFinalReports(true);
+      
+      const reportResults = await soapReportGenerationService.generateReportsFromTests(
+        extractedTestNames,
+        {
+          name: medicalCase?.patientProfile?.name || 'Patient',
+          age: medicalCase?.patientProfile?.age || medicalCase?.age || 'Unknown',
+          gender: medicalCase?.patientProfile?.gender || medicalCase?.gender || 'Unknown',
+          occupation: medicalCase?.patientProfile?.occupation || medicalCase?.occupation || 'Not specified'
+        },
+        session.conversation,
+        doctorThoughts,
+        differentialDiagnosis,
+        soapNote,
+        medicalCase,
+        (progress) => {
+          console.log(`📊 [REPORT PROGRESS] ${progress.completed}/${progress.total} - ${progress.current}`);
+        }
+      );
+
+      // Convert successful reports to the Report format
+      const generatedReports: Report[] = reportResults
+        .filter(result => result.success && result.report)
+        .map(result => ({
+          type: result.testType,
+          summary: result.report.summary || result.report.impression || '',
+          fullReport: result.report.fullReport || '',
+          findings: result.report.findings || '',
+          impression: result.report.impression || '',
+          recommendations: result.report.recommendations || '',
+          timestamp: new Date().toISOString()
+        }));
+
+      setFinalReports(generatedReports);
+      setIsGeneratingFinalReports(false);
+      
+      console.log(`✅ [GENERATE REPORTS] Generated ${generatedReports.length} reports successfully`);
+      
+      // Close SOAP modal and show reports sequentially
+      setShowSOAPModal(false);
+      setIsViewingIndividualReport(false); // Sequential viewing mode
+      if (generatedReports.length > 0) {
+        setCurrentReportIndex(0); // Start showing first report
+      }
+
+    } catch (error) {
+      console.error('❌ [GENERATE REPORTS] Error generating reports:', error);
+      setIsGeneratingFinalReports(false);
+      // Close modal even on error
+      setShowSOAPModal(false);
+    }
+  };
+  
+  // Handle next action after SOAP modal (without generating reports - deprecated)
+  const handleSOAPNext = () => {
+    setShowSOAPModal(false);
+    setShowPrescriptionModal(true);
+  };
+  
+  // Handle next action after Prescription modal
+  const handlePrescriptionNext = () => {
+    setShowPrescriptionModal(false);
+    if (finalReports.length > 0) {
+      setCurrentReportIndex(0);
+    }
+  };
+  
+  // Handle next report
+  const handleNextReport = () => {
+    if (currentReportIndex < finalReports.length - 1) {
+      setCurrentReportIndex(currentReportIndex + 1);
+    } else {
+      // All reports viewed, show completion
+      setCurrentReportIndex(-1);
+    }
+  };
+  
+  // Handle previous report
+  const handlePreviousReport = () => {
+    if (currentReportIndex > 0) {
+      setCurrentReportIndex(currentReportIndex - 1);
+    }
+  };
+
+  // Generate final AI conclusion message when conversation should terminate
+  const generateFinalDoctorConclusion = async (conversation: ChatMessage[]) => {
+    try {
+      console.log('🎬 [FINAL CONCLUSION] Generating AI conclusion message...');
+      
+      const response = await fetch('/api/learning/doctor-question', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          caseId: session.caseId,
+          currentCase: medicalCase,
+          patientInfo: medicalCase?.patientProfile || session.patientProfile,
+          conversation: conversation, // Changed from conversationHistory to match API expectation
+          reports: getAllReports(),
+          disease: session.disease,
+          isConclusion: true, // Special flag to indicate this is the conclusion
+          instruction: `Based on the comprehensive conversation history, you have gathered sufficient clinical information to make a diagnosis. Generate a brief, professional conclusion statement indicating that you have enough information and will now formulate your assessment. The statement should:
+- Acknowledge the information gathered
+- Be empathetic and professional
+- Indicate readiness to conclude the consultation
+- Be 2-3 sentences maximum
+Example: "Thank you for providing all this information. Based on what you've shared about your symptoms, medical history, and risk factors, I have sufficient clinical data to formulate a comprehensive assessment of your condition. Let me now conclude our consultation with a detailed evaluation."
+Do NOT ask any more questions. This is a conclusion statement only.`
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to generate conclusion');
+      }
+
+      const data = await response.json();
+      const conclusionText = data.question || data.nextQuestion || "I believe I have gathered enough information to make a comprehensive assessment of your condition. Let me conclude our consultation.";
+      
+      console.log('✅ [FINAL CONCLUSION] AI conclusion generated:', conclusionText);
+
+      // Add the AI-generated conclusion to conversation
+      const finalDoctorMessage: ChatMessage = {
+        id: `msg-final-${Date.now()}`,
+        role: "doctor",
+        content: conclusionText,
+        timestamp: new Date().toISOString(),
+      };
+      
+      const updatedConversation = [...conversation, finalDoctorMessage];
+      
+      console.log('🎯 [FINAL CONCLUSION] Setting showConcludeButton to TRUE');
+      console.log('📝 [FINAL CONCLUSION] Final conversation length:', updatedConversation.length);
+      
+      setIsDiagnosisReady(true);
+      setConversationStatus("diagnosis-ready");
+      setShowConcludeButton(true);
+      
+      // Update session with final message
+      const updatedSession = {
+        ...session,
+        conversation: updatedConversation,
+        isComplete: true,
+      };
+      onSessionUpdate(updatedSession);
+      
+      console.log('✅ [FINAL CONCLUSION] State updates complete - Conclude button should now be visible');
+      
+    } catch (error) {
+      console.error('❌ [FINAL CONCLUSION] Error generating conclusion:', error);
+      
+      // Fallback to hardcoded message if API fails
+      const fallbackMessage: ChatMessage = {
+        id: `msg-final-${Date.now()}`,
+        role: "doctor",
+        content: "I believe I have gathered enough information to make a comprehensive assessment of your condition. Let me conclude our consultation.",
+        timestamp: new Date().toISOString(),
+      };
+      
+      const updatedConversation = [...conversation, fallbackMessage];
+      
+      setIsDiagnosisReady(true);
+      setConversationStatus("diagnosis-ready");
+      setShowConcludeButton(true);
+      
+      const updatedSession = {
+        ...session,
+        conversation: updatedConversation,
+        isComplete: true,
+      };
+      onSessionUpdate(updatedSession);
+    }
+  };
+
   // Check if conversation should be terminated
   const checkConversationTermination = async (conversation: ChatMessage[]) => {
     try {
@@ -2450,16 +2739,9 @@ export function EnhancedLearningInterface({
         console.log(
           "Conversation should be terminated - sufficient clinical information gathered"
         );
-        setIsDiagnosisReady(true);
-        setConversationStatus("diagnosis-ready");
         
-        // Update session to mark as complete
-        const updatedSession = {
-          ...session,
-          conversation: conversation,
-          isComplete: true,
-        };
-        onSessionUpdate(updatedSession);
+        // Generate AI conclusion message via doctor-question API
+        await generateFinalDoctorConclusion(conversation);
         
         return true;
       }
@@ -2725,9 +3007,9 @@ export function EnhancedLearningInterface({
         throw new Error("Failed to generate doctor thought");
       }
 
-      const { thought, suggestedTests, redFlags, fullResponse } = await response.json();
+      const { thought, redFlags, fullResponse } = await response.json();
       
-      console.log("🔍 [DOCTOR THOUGHT] Received response:", { thought, suggestedTests, redFlags });
+      console.log("🔍 [DOCTOR THOUGHT] Received response:", { thought, redFlags });
       
       // Add thought to history
       const newThought = {
@@ -2752,14 +3034,6 @@ export function EnhancedLearningInterface({
         newMap.set(conversationKey, [...existingThoughts, newThought]);
         return newMap;
       });
-
-      // Handle suggested tests from JSON response
-      if (suggestedTests && suggestedTests !== "None" && suggestedTests.trim() !== "") {
-        console.log("🔍 [SUGGESTED TESTS] Found suggested tests:", suggestedTests);
-        await handleSuggestedTestsFromJSON(suggestedTests, conversationHistory, thought);
-      } else {
-        console.log("🔍 [SUGGESTED TESTS] No suggested tests found");
-      }
       
       setIsGeneratingThought(false);
       return updatedThoughts;
@@ -5285,6 +5559,491 @@ export function EnhancedLearningInterface({
               />
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Conclude Button */}
+      {showConcludeButton && (
+        <div className="fixed bottom-6 right-6 z-50">
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.4, type: "spring" }}
+          >
+            <Button
+              onClick={handleConcludeConversation}
+              disabled={isGeneratingSOAP || isGeneratingPrescription || isGeneratingFinalReports}
+              className="bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white font-semibold px-8 py-6 rounded-xl shadow-2xl hover:shadow-purple-500/50 transition-all duration-300 flex items-center gap-3 text-lg"
+            >
+              <CheckCircle className="w-6 h-6" />
+              Conclude Consultation
+            </Button>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Loading Overlay for Documentation Generation */}
+      <AnimatePresence>
+        {(isGeneratingSOAP || isGeneratingPrescription) && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-[60] backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl p-8 max-w-md w-full mx-4"
+            >
+              <div className="flex flex-col items-center gap-6">
+                <div className="relative">
+                  <Loader2 className="w-16 h-16 text-purple-600 animate-spin" />
+                  <div className="absolute inset-0 w-16 h-16 border-4 border-purple-200 rounded-full animate-pulse"></div>
+                </div>
+                
+                <div className="text-center space-y-2">
+                  <h3 className="text-xl font-bold text-gray-900 dark:text-white">
+                    {isGeneratingSOAP && !isGeneratingPrescription && "Generating SOAP Note..."}
+                    {isGeneratingPrescription && !isGeneratingSOAP && "Generating Prescription..."}
+                    {isGeneratingSOAP && isGeneratingPrescription && "Generating Clinical Documentation..."}
+                  </h3>
+                  <p className="text-gray-600 dark:text-gray-400">
+                    Please wait while AI creates your clinical documentation
+                  </p>
+                </div>
+
+                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden">
+                  <motion.div
+                    className="h-full bg-gradient-to-r from-purple-600 to-pink-600"
+                    initial={{ width: "0%" }}
+                    animate={{ width: isGeneratingSOAP && !isGeneratingPrescription ? "50%" : "100%" }}
+                    transition={{ duration: 0.5 }}
+                  />
+                </div>
+
+                <div className="flex gap-4 text-sm text-gray-500 dark:text-gray-400">
+                  <div className="flex items-center gap-2">
+                    {isGeneratingSOAP ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-purple-600" />
+                    ) : (
+                      <CheckCircle className="w-4 h-4 text-green-600" />
+                    )}
+                    <span>SOAP Note</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isGeneratingPrescription ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-purple-600" />
+                    ) : !isGeneratingSOAP ? (
+                      <CheckCircle className="w-4 h-4 text-green-600" />
+                    ) : (
+                      <Clock className="w-4 h-4 text-gray-400" />
+                    )}
+                    <span>Prescription</span>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* SOAP Note Modal */}
+      {showSOAPModal && soapNote && prescription && (
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[70] p-4">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-6xl w-full max-h-[90vh] overflow-hidden"
+          >
+            <div className="bg-gradient-to-r from-purple-600 to-indigo-600 p-6 text-white">
+              <div className="flex items-center gap-3">
+                <ClipboardList className="w-8 h-8" />
+                <div>
+                  <h2 className="text-2xl font-bold">Clinical Documentation</h2>
+                  <p className="text-purple-100 text-sm">SOAP Note & Prescription</p>
+                </div>
+              </div>
+            </div>
+            
+            <Tabs defaultValue="soap" className="w-full">
+              <TabsList className="w-full grid grid-cols-2 rounded-none border-b">
+                <TabsTrigger value="soap" className="gap-2">
+                  <ClipboardList className="w-4 h-4" />
+                  SOAP Note
+                </TabsTrigger>
+                <TabsTrigger value="prescription" className="gap-2">
+                  <Pill className="w-4 h-4" />
+                  Prescription
+                </TabsTrigger>
+              </TabsList>
+              
+              <TabsContent value="soap" className="m-0">
+                <ScrollArea className="max-h-[calc(90vh-240px)] p-6">
+                  <div className="prose prose-sm max-w-none dark:prose-invert">
+                    <ReactMarkdown>{soapNote}</ReactMarkdown>
+                  </div>
+                  
+                </ScrollArea>
+              </TabsContent>
+              
+              <TabsContent value="prescription" className="m-0">
+                <ScrollArea className="max-h-[calc(90vh-240px)] p-6">
+                  <div className="prose prose-sm max-w-none dark:prose-invert">
+                    <ReactMarkdown>{prescription}</ReactMarkdown>
+                  </div>
+                  
+                </ScrollArea>
+              </TabsContent>
+            </Tabs>
+            
+            <div className="border-t border-gray-200 dark:border-slate-700 p-4 flex justify-between items-center">
+              <div className="text-sm text-gray-600 dark:text-gray-400">
+                {extractedTestNames.length > 0 ? (
+                  <span>📋 {extractedTestNames.length} diagnostic test(s) identified in plan</span>
+                ) : (
+                  <span>No diagnostic tests in plan</span>
+                )}
+              </div>
+              <div className="flex gap-3">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setShowSOAPModal(false);
+                    // If viewed from completion screen, return to -1 index
+                    if (currentReportIndex === -1 && finalReports.length > 0) {
+                      setCurrentReportIndex(-1);
+                    }
+                  }}
+                  className="px-6"
+                  disabled={isGeneratingFinalReports}
+                >
+                  Close
+                </Button>
+                {/* Only show Generate Reports button if reports haven't been generated yet */}
+                {finalReports.length === 0 && (
+                  <Button
+                    onClick={handleGenerateReports}
+                    disabled={isGeneratingFinalReports}
+                    className="bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white px-8 flex items-center gap-2"
+                  >
+                    {isGeneratingFinalReports ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Generating Reports...
+                      </>
+                    ) : (
+                      <>
+                        <FlaskConical className="w-4 h-4" />
+                        Generate Reports & Continue
+                      </>
+                    )}
+                  </Button>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Prescription Modal */}
+      {showPrescriptionModal && prescription && (
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[70] p-4">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden"
+          >
+            <div className="bg-gradient-to-r from-pink-600 to-rose-600 p-6 text-white">
+              <div className="flex items-center gap-3">
+                <Pill className="w-8 h-8" />
+                <div>
+                  <h2 className="text-2xl font-bold">Patient Prescription</h2>
+                  <p className="text-pink-100 text-sm">Medications and Treatment Plan</p>
+                </div>
+              </div>
+            </div>
+            <ScrollArea className="max-h-[calc(90vh-200px)] p-6">
+              <div className="prose prose-sm max-w-none dark:prose-invert">
+                <ReactMarkdown>{prescription}</ReactMarkdown>
+              </div>
+              
+            </ScrollArea>
+            <div className="border-t border-gray-200 dark:border-slate-700 p-4 flex justify-end gap-3">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setShowPrescriptionModal(false);
+                  // If viewed from completion screen, keep completion screen visible
+                  if (currentReportIndex === -1 && finalReports.length > 0) {
+                    setCurrentReportIndex(-1);
+                  }
+                }}
+                className="px-6"
+              >
+                Close
+              </Button>
+              {/* Only show Next button in sequential flow, not when viewing from completion */}
+              {!(currentReportIndex === -1 && finalReports.length > 0) && (
+                <Button
+                  onClick={handlePrescriptionNext}
+                  className="bg-gradient-to-r from-pink-600 to-rose-600 text-white px-6"
+                  disabled={finalReports.length === 0}
+                >
+                  {finalReports.length > 0 ? 'Next: View Reports' : 'No Reports Generated'}
+                  {finalReports.length > 0 && <ChevronRight className="w-4 h-4 ml-2" />}
+                </Button>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Reports Modal */}
+      {currentReportIndex >= 0 && finalReports[currentReportIndex] && (
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[70] p-4">
+          <motion.div
+            key={currentReportIndex}
+            initial={{ opacity: 0, x: 50 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -50 }}
+            className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden"
+          >
+            <div className="bg-gradient-to-r from-indigo-600 to-blue-600 p-6 text-white">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <FlaskConical className="w-8 h-8" />
+                  <div>
+                    <h2 className="text-2xl font-bold">{finalReports[currentReportIndex].type}</h2>
+                    <p className="text-indigo-100 text-sm">
+                      Report {currentReportIndex + 1} of {finalReports.length}
+                    </p>
+                  </div>
+                </div>
+                <Badge variant="secondary" className="text-sm">
+                  Test Report
+                </Badge>
+              </div>
+            </div>
+            <ScrollArea className="max-h-[calc(90vh-220px)] p-6">
+              <div className="space-y-6">
+                {/* Clinical Findings */}
+                {finalReports[currentReportIndex].findings && (
+                  <div>
+                    <h3 className="font-semibold text-lg mb-2 flex items-center gap-2 text-blue-600 dark:text-blue-400">
+                      <FileText className="w-5 h-5" />
+                      Clinical Findings
+                    </h3>
+                    <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
+                      <div className="prose prose-sm max-w-none dark:prose-invert">
+                        <ReactMarkdown>{finalReports[currentReportIndex].findings}</ReactMarkdown>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                
+                {/* Clinical Impression */}
+                {finalReports[currentReportIndex].impression && (
+                  <div>
+                    <h3 className="font-semibold text-lg mb-2 flex items-center gap-2 text-green-600 dark:text-green-400">
+                      <CheckCircle className="w-5 h-5" />
+                      Clinical Impression
+                    </h3>
+                    <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg p-4">
+                      <div className="prose prose-sm max-w-none dark:prose-invert">
+                        <ReactMarkdown>{finalReports[currentReportIndex].impression}</ReactMarkdown>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                
+                {/* Recommendations */}
+                {finalReports[currentReportIndex].recommendations && (
+                  <div>
+                    <h3 className="font-semibold text-lg mb-2 flex items-center gap-2 text-amber-600 dark:text-amber-400">
+                      <Lightbulb className="w-5 h-5" />
+                      Recommendations
+                    </h3>
+                    <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4">
+                      <div className="prose prose-sm max-w-none dark:prose-invert">
+                        <ReactMarkdown>{finalReports[currentReportIndex].recommendations}</ReactMarkdown>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+              </div>
+            </ScrollArea>
+            {/* Conditional Footer: Show navigation for sequential viewing, close button for individual viewing */}
+            {!isViewingIndividualReport ? (
+              <div className="border-t border-gray-200 dark:border-slate-700 p-4 flex justify-between items-center">
+                <Button
+                  variant="outline"
+                  onClick={handlePreviousReport}
+                  disabled={currentReportIndex === 0}
+                  className="px-6"
+                >
+                  <ChevronLeft className="w-4 h-4 mr-2" />
+                  Previous
+                </Button>
+                <div className="text-sm text-gray-600 dark:text-gray-400">
+                  {currentReportIndex + 1} / {finalReports.length}
+                </div>
+                <Button
+                  onClick={handleNextReport}
+                  className="bg-gradient-to-r from-indigo-600 to-blue-600 text-white px-6"
+                >
+                  {currentReportIndex < finalReports.length - 1 ? 'Next Report' : 'Complete'}
+                  <ChevronRight className="w-4 h-4 ml-2" />
+                </Button>
+              </div>
+            ) : (
+              <div className="border-t border-gray-200 dark:border-slate-700 p-4 flex justify-center">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setCurrentReportIndex(-1);
+                    setIsViewingIndividualReport(false);
+                  }}
+                  className="px-8"
+                >
+                  <X className="w-4 h-4 mr-2" />
+                  Close
+                </Button>
+              </div>
+            )}
+          </motion.div>
+        </div>
+      )}
+
+      {/* Completion Message */}
+      {currentReportIndex === -1 && finalReports.length > 0 && (
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 p-4">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-2xl w-full p-8"
+          >
+            <div className="text-center mb-8">
+              <div className="w-20 h-20 bg-gradient-to-r from-green-500 to-emerald-500 rounded-full flex items-center justify-center mx-auto mb-4">
+                <CheckCircle className="w-12 h-12 text-white" />
+              </div>
+              <h2 className="text-2xl font-bold mb-2">Consultation Complete!</h2>
+              <p className="text-gray-600 dark:text-gray-400">
+                You have reviewed the SOAP note, prescription, and all {finalReports.length} diagnostic report{finalReports.length !== 1 ? 's' : ''}.
+              </p>
+            </div>
+
+            {/* Clinical Documentation Section */}
+            <div className="mb-6">
+              <h3 className="font-semibold text-lg mb-3 flex items-center gap-2">
+                <ClipboardList className="w-5 h-5 text-purple-600" />
+                Clinical Documentation
+              </h3>
+              <div className="grid grid-cols-2 gap-3">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setViewingDocumentType('soap');
+                    setShowSOAPModal(true);
+                  }}
+                  className="flex items-center gap-2 justify-start h-auto py-4"
+                >
+                  <ClipboardList className="w-5 h-5 text-purple-600" />
+                  <div className="text-left">
+                    <div className="font-semibold">SOAP Note</div>
+                    <div className="text-xs text-gray-500">View clinical note</div>
+                  </div>
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setViewingDocumentType('prescription');
+                    setShowPrescriptionModal(true);
+                  }}
+                  className="flex items-center gap-2 justify-start h-auto py-4"
+                >
+                  <Pill className="w-5 h-5 text-pink-600" />
+                  <div className="text-left">
+                    <div className="font-semibold">Prescription</div>
+                    <div className="text-xs text-gray-500">View medications</div>
+                  </div>
+                </Button>
+              </div>
+            </div>
+
+            {/* Test Reports Section */}
+            <div className="mb-6">
+              <h3 className="font-semibold text-lg mb-3 flex items-center gap-2">
+                <FlaskConical className="w-5 h-5 text-blue-600" />
+                Diagnostic Reports ({finalReports.length})
+              </h3>
+              <div className="grid grid-cols-2 gap-3 max-h-64 overflow-y-auto">
+                {finalReports.map((report, index) => (
+                  <Button
+                    key={index}
+                    variant="outline"
+                    onClick={() => {
+                      setViewingReportIndex(index);
+                      setCurrentReportIndex(index);
+                      setIsViewingIndividualReport(true); // Flag to show only this report
+                    }}
+                    className="flex items-center gap-2 justify-start h-auto py-4"
+                  >
+                    <FlaskConical className="w-5 h-5 text-blue-600" />
+                    <div className="text-left">
+                      <div className="font-semibold text-sm">{report.type}</div>
+                      <div className="text-xs text-gray-500">Report {index + 1}</div>
+                    </div>
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="space-y-3">
+              <Button
+                onClick={() => {
+                  // Save the current case and conversation to localStorage for shadow mode
+                  const shadowModeData = {
+                    selectedCase: medicalCase,
+                    currentSession: {
+                      ...session,
+                      conversation: session.conversation,
+                      doctorThoughts: doctorThoughts,
+                      differentialDiagnosis: differentialDiagnosis,
+                      reports: finalReports,
+                      soapNote: soapNote,
+                      prescription: prescription
+                    },
+                    viewMode: 'learning'
+                  };
+                  
+                  localStorage.setItem('shadowModeState', JSON.stringify(shadowModeData));
+                  localStorage.setItem('returnedFromLearning', 'true');
+                  
+                  // Navigate to shadow mode
+                  window.location.href = `/shadow-mode`;
+                }}
+                className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white h-12 flex items-center justify-center gap-2"
+              >
+                <Brain className="w-5 h-5" />
+                Study Case More (Shadow Mode)
+              </Button>
+              
+              <Button
+                onClick={() => {
+                  // Move to next session (static for now)
+                  alert('Next session feature coming soon!');
+                }}
+                className="w-full bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white h-12 flex items-center justify-center gap-2"
+              >
+                <ChevronRight className="w-5 h-5" />
+                Move to Next Session
+              </Button>
+            </div>
+          </motion.div>
         </div>
       )}
 
