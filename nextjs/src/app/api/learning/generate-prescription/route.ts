@@ -49,7 +49,6 @@ Generate a professional, realistic prescription following standard U.S. medical 
 Name: [Full name]
 Age: [Age] years
 Gender: [Gender]
-Date: [Current date]
 Allergies: [List or NKDA]
 
 **DIAGNOSIS**
@@ -84,12 +83,8 @@ Special Instructions: [Any specific guidance]
 - [Drug interactions to avoid]
 - [Activities to avoid]
 
-Provider: Dr. [Appropriate specialty] Physician
-Signature: ___________________________
-Date: [Current date]
-
 CRITICAL REQUIREMENTS:
-1. Use **bold markdown** for section headers
+1. Use **bold markdown** for ALL section headers and subheadings - EVERY heading must be bold (e.g., **PATIENT INFORMATION**, **DIAGNOSIS**, **MEDICATIONS PRESCRIBED**, **Rx:**, etc.)
 2. Be clinically appropriate - doses, frequencies, and durations must be realistic
 3. Include generic names with brand names in parentheses
 4. Specify route of administration (PO, IV, IM, topical, etc.)

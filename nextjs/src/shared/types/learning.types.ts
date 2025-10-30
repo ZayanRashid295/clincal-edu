@@ -43,6 +43,7 @@ export interface ChatMessage {
   content: string;
   timestamp: string;
   explanation?: string;
+  isFollowUp?: boolean; // Flag for follow-up consultation messages
 }
 
 export interface Conversation {
@@ -81,6 +82,7 @@ export interface LearningSession {
   differentialDiagnosis?: DifferentialDiagnosisItem[];
   createdAt: string;
   updatedAt: string;
+  isFollowUp?: boolean; // Flag for follow-up consultation session
 }
 
 export interface DoctorThought {

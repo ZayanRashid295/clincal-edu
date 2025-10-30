@@ -24,16 +24,18 @@ interface GeneratedReport {
   type?: string; // Alternative to reportType
   reportType: string;
   reportContent: {
+    // LLM-generated full report content (new format)
+    reportContent?: string; // Full test-specific report with appropriate sections
+    fullReport?: string; // Fallback/alternative field
+    summary?: string; // Brief summary/impression
+    type?: string;
+    report_type?: string;
+    timestamp?: string;
+    generated_at?: string;
+    // Legacy fields (may still be used in some places)
     findings?: string;
     impression?: string;
     recommendations?: string;
-    report_type?: string;
-    generated_at?: string;
-    // New API format
-    type?: string;
-    summary?: string;
-    fullReport?: string;
-    timestamp?: string;
   };
   patientInfo: any;
   timestamp: string;
@@ -110,24 +112,18 @@ export function AnimatedReportCards({
     const reportType = report.type || report.reportType || 'Unknown Report';
     const reportId = report.id || `${report.type}-${report.timestamp}`;
     
-    // Get the structured content
-    const findings = report.reportContent?.findings || report.summary || 'No findings available';
-    const impression = report.reportContent?.impression || 'No impression available';
-    const recommendations = report.reportContent?.recommendations || 'Follow-up as clinically indicated';
+    // Get the full report content
+    const reportContent = report.reportContent?.reportContent || 
+                         report.reportContent?.fullReport || 
+                         report.summary || 
+                         'Report content not available';
     
     const reportText = `
 ${reportType} Report
 Generated: ${formatTimestamp(report.timestamp)}
 Patient: ${report.patientInfo?.name || 'Unknown'}
 
-CLINICAL FINDINGS:
-${findings}
-
-CLINICAL IMPRESSION:
-${impression}
-
-RECOMMENDATIONS:
-${recommendations}
+${reportContent}
     `.trim();
     
     // Use clipboard API with fallback
@@ -170,24 +166,18 @@ ${recommendations}
     const reportType = report.type || report.reportType || 'Unknown Report';
     const reportId = report.id || `${report.type}-${report.timestamp}`;
     
-    // Get the structured content
-    const findings = report.reportContent?.findings || report.summary || 'No findings available';
-    const impression = report.reportContent?.impression || 'No impression available';
-    const recommendations = report.reportContent?.recommendations || 'Follow-up as clinically indicated';
+    // Get the full report content
+    const reportContent = report.reportContent?.reportContent || 
+                         report.reportContent?.fullReport || 
+                         report.summary || 
+                         'Report content not available';
     
     const reportText = `
 ${reportType} Report
 Generated: ${formatTimestamp(report.timestamp)}
 Patient: ${report.patientInfo?.name || 'Unknown'}
 
-CLINICAL FINDINGS:
-${findings}
-
-CLINICAL IMPRESSION:
-${impression}
-
-RECOMMENDATIONS:
-${recommendations}
+${reportContent}
     `.trim();
     
     // Create and download the file
@@ -306,48 +296,21 @@ ${recommendations}
                     >
                       <ScrollArea className="h-80 w-full">
                         <div className="space-y-4 pr-4">
-                          {/* Findings */}
-                          <div>
-                            <h4 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
-                              <FileText className="w-4 h-4" />
-                              Clinical Findings
-                            </h4>
-                            <div className="bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg p-3">
-                              <div className="prose prose-sm max-w-none dark:prose-invert">
-                                <ReactMarkdown>
-                                  {report.reportContent?.findings || report.reportContent?.summary || report.summary || report.fullReport || 'No findings available'}
-                                </ReactMarkdown>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Impression */}
-                          <div>
-                            <h4 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
-                              <CheckCircle className="w-4 h-4" />
-                              Clinical Impression
-                            </h4>
-                            <div className="bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg p-3">
-                              <div className="prose prose-sm max-w-none dark:prose-invert">
-                                <ReactMarkdown>
-                                  {report.reportContent?.impression || report.reportContent?.summary || report.summary || 'No impression available'}
-                                </ReactMarkdown>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Recommendations */}
-                          <div>
-                            <h4 className="font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
-                              <Clock className="w-4 h-4" />
-                              Recommendations
-                            </h4>
-                            <div className="bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg p-3">
-                              <div className="prose prose-sm max-w-none dark:prose-invert">
-                                <ReactMarkdown>
-                                  {report.reportContent?.recommendations || 'Follow-up as clinically indicated'}
-                                </ReactMarkdown>
-                              </div>
+                          {/* Full Report Content - LLM Generated with Test-Specific Sections */}
+                          <div className="bg-gradient-to-br from-slate-50 to-blue-50 dark:from-slate-900 dark:to-blue-950 border border-slate-200 dark:border-slate-700 rounded-lg p-4">
+                            <div className="prose prose-sm max-w-none dark:prose-invert 
+                              prose-headings:text-slate-900 dark:prose-headings:text-slate-100
+                              prose-p:text-slate-700 dark:prose-p:text-slate-300
+                              prose-strong:text-slate-900 dark:prose-strong:text-slate-100
+                              prose-ul:text-slate-700 dark:prose-ul:text-slate-300
+                              prose-ol:text-slate-700 dark:prose-ol:text-slate-300">
+                              <ReactMarkdown>
+                                {report.reportContent?.reportContent || 
+                                 report.reportContent?.fullReport || 
+                                 report.reportContent?.summary || 
+                                 report.summary || 
+                                 'Report content not available'}
+                              </ReactMarkdown>
                             </div>
                           </div>
 
@@ -392,9 +355,10 @@ ${recommendations}
                   ) : (
                     <div className="space-y-2">
                       <p className="text-sm text-gray-600 dark:text-gray-300 line-clamp-2">
-                        <strong>Findings:</strong> {
-                          (report.reportContent?.findings || report.reportContent?.summary || report.summary || report.fullReport || 'No findings available')
-                            .substring(0, 150)
+                        <strong>Preview:</strong> {
+                          (report.reportContent?.summary || 
+                           report.summary || 
+                           (report.reportContent?.reportContent || report.reportContent?.fullReport || 'No content available').substring(0, 150))
                         }...
                       </p>
                       <div className="flex items-center gap-2">

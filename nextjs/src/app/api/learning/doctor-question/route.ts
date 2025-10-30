@@ -5,12 +5,17 @@ import { openai } from '@ai-sdk/openai'
 export async function POST(request: NextRequest) {
   try {
     console.log('🔍 [DOCTOR QUESTION API] Starting doctor question generation...')
-    const { currentCase, patientInfo, reports = [], conversation = [], isConclusion = false, instruction = '' } = await request.json()
+    const body = await request.json()
+    const { currentCase, patientInfo, conversation = [], isConclusion = false, instruction = '' } = body
+    const incomingReports = body.reports || []
+    const mode = body.mode as ('initial' | 'follow-up' | undefined)
+    const isFollowUp = mode === 'follow-up' || body.isFollowUp === true
     console.log('📋 [DOCTOR QUESTION API] Request data:', { 
       hasCase: !!currentCase,
-      reportsCount: Array.isArray(reports) ? reports.length : 0,
+      reportsCount: Array.isArray(incomingReports) ? incomingReports.length : 0,
       conversationLength: Array.isArray(conversation) ? conversation.length : 0,
-      isConclusion
+      isConclusion,
+      mode: mode || (body.isFollowUp ? 'follow-up' : 'initial')
     })
 
     // Ensure API key is available
@@ -20,7 +25,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Use reports from request body (sequential flow) - this is our single source of truth
-    const effectiveReports = Array.isArray(reports) ? reports : [];
+    const effectiveReports = Array.isArray(incomingReports) ? incomingReports : [];
     
     const reportsContextBlock = effectiveReports.length > 0 ? `
 EXISTING GENERATED REPORTS (DO NOT REQUEST AGAIN UNLESS NEW FINDINGS NEEDED):
@@ -80,13 +85,15 @@ Patient Profile:
 
 ${reportsContextBlock}
 
+${isFollowUp ? `FOLLOW-UP VISIT RULES\n- This is a follow-up consultation. Do not repeat questions already asked in the prior session.\n- Build upon prior conversation and available reports to ask the next NEW, most informative question.\n- When relevant, reference findings from the available reports to focus questioning.\n` : ''}
+
 IMPORTANT: You are investigating an unknown condition. Ask questions that help narrow down differential diagnoses and gather diagnostic information. Do not assume you know the diagnosis.
 
 Your task is to ask the next logical question to gather information for diagnosis. Keep the question concise and focused.
 
 CRITICAL: Build on the conversation - do NOT repeat questions already asked. Focus on gathering NEW information that will help narrow down the diagnosis.
 
-Previous conversation:
+Previous conversation (includes any prior session if provided):
 ${conversationContext}`,
       prompt: `Based on the conversation so far, and considering the existing generated reports (do not request duplicates), what is the next most important question to ask this patient to help narrow down the differential diagnosis? Keep the question concise and focused.`,
     })

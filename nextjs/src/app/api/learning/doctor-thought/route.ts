@@ -5,12 +5,17 @@ import { openai } from '@ai-sdk/openai'
 export async function POST(request: NextRequest) {
   try {
     console.log('🔍 [DOCTOR THOUGHT API] Starting doctor thought generation...')
-    const { currentCase, patientInfo, conversation = [], reports = [], instruction } = await request.json()
+    const body = await request.json()
+    const { currentCase, patientInfo, conversation = [], instruction } = body
+    const reports = body.reports || []
+    const mode = body.mode as ('initial' | 'follow-up' | undefined)
+    const isFollowUp = mode === 'follow-up' || body.isFollowUp === true
     
     console.log('📋 [DOCTOR THOUGHT API] Request data:', { 
       conversationLength: conversation.length,
       reportsCount: reports.length,
-      hasCase: !!currentCase
+      hasCase: !!currentCase,
+      mode: mode || (body.isFollowUp ? 'follow-up' : 'initial')
     })
 
     // Ensure API key is available
@@ -70,6 +75,8 @@ ${conversationBlock}
 ${rulesBlock}
 
 ${outputFormatBlock}
+
+${isFollowUp ? `FOLLOW-UP CONTEXT\n- This is a follow-up consultation; avoid restating prior reasoning unless it's a new synthesis.\n- Integrate report findings into your clinical reasoning where relevant.\n` : ''}
 
 IMPORTANT: Provide exactly 2 lines of focused clinical reasoning that considers all available data (conversation history, patient info, reports). Be concise but comprehensive - think like a senior attending physician making a quick but thorough assessment.`
 

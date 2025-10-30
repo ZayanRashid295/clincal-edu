@@ -5,7 +5,9 @@ export interface Report {
   type: string;
   summary: string;
   fullReport?: string;
+  reportContent?: string; // LLM-generated full report with test-specific sections
   timestamp: string;
+  // Legacy fields (may still be used in some places)
   findings?: string;
   impression?: string;
   recommendations?: string;
@@ -74,6 +76,16 @@ export interface ShadowStateFrame {
   sourceThoughtId?: string;
 }
 
+export interface InitialSessionData {
+  conversation: any[];
+  soapNote: string;
+  prescription: string;
+  reports: Report[];
+  differentialDiagnosis: any[];
+  doctorThoughts: any[];
+  timestamp: string;
+}
+
 interface ShadowModeStore {
   // Timeline state
   currentStep: number;
@@ -118,6 +130,17 @@ interface ShadowModeStore {
   prevReplayState: () => void;
   getCurrentReplayState: () => ReplayState | null;
   getCurrentStateReports: () => Report[];
+
+  // Session phase tracking (initial vs follow-up consultation)
+  sessionPhase?: 'initial' | 'follow-up';
+  initialSessionData?: InitialSessionData | null;
+  followUpSessionData?: InitialSessionData | null;
+  moveToFollowUp?: (initialData: InitialSessionData) => void;
+  saveFollowUpSession?: (followUpData: InitialSessionData) => void;
+  resetToInitialPhase?: () => void;
+  getSessionPhase?: () => 'initial' | 'follow-up';
+  getInitialSessionData?: () => InitialSessionData | null;
+  getFollowUpSessionData?: () => InitialSessionData | null;
 }
 
 export const useShadowModeStore = create<ShadowModeStore>()(
@@ -137,6 +160,11 @@ export const useShadowModeStore = create<ShadowModeStore>()(
       replayStates: [],
       currentReplayStep: 0,
       isReplayMode: false,
+
+      // Session phase initial state
+      sessionPhase: 'initial',
+      initialSessionData: null,
+      followUpSessionData: null,
 
       // Actions
       addState: (frame: ShadowCycle) => {
@@ -245,7 +273,13 @@ export const useShadowModeStore = create<ShadowModeStore>()(
       },
 
       getAllReports: () => {
-        return get().reportCache;
+        const state = get() as any;
+        const cached: Report[] = state.reportCache || [];
+        if ((state.sessionPhase === 'follow-up') && cached.length === 0) {
+          const initialReports: Report[] = (state.initialSessionData?.reports || []) as Report[];
+          return initialReports;
+        }
+        return cached;
       },
 
       clearPending: () => {
@@ -306,6 +340,48 @@ export const useShadowModeStore = create<ShadowModeStore>()(
         const currentState = state.replayStates[state.currentReplayStep];
         return currentState ? currentState.reports : [];
       },
+
+      // Session phase actions implementation
+      moveToFollowUp: (initialData: InitialSessionData) => {
+        console.log('🔄 [SESSION PHASE] Moving to follow-up consultation');
+        set((state) => {
+          const seededReports = (initialData?.reports || []) as Report[];
+          return {
+            sessionPhase: 'follow-up',
+            initialSessionData: initialData,
+            // seed cache so getAllReports() is non-empty in follow-up
+            reportCache: Array.isArray(state.reportCache)
+              ? [...state.reportCache, ...seededReports]
+              : [...seededReports]
+          };
+        });
+      },
+
+      saveFollowUpSession: (followUpData: InitialSessionData) => {
+        set({
+          followUpSessionData: followUpData,
+        });
+      },
+
+      resetToInitialPhase: () => {
+        set({
+          sessionPhase: 'initial',
+          initialSessionData: null,
+          followUpSessionData: null,
+        });
+      },
+
+      getSessionPhase: () => {
+        return (get() as any).sessionPhase || 'initial';
+      },
+
+      getInitialSessionData: () => {
+        return (get() as any).initialSessionData || null;
+      },
+
+      getFollowUpSessionData: () => {
+        return (get() as any).followUpSessionData || null;
+      },
     }),
     {
       name: 'shadow-mode-store',
@@ -318,6 +394,9 @@ export const useShadowModeStore = create<ShadowModeStore>()(
         replayStates: state.replayStates,
         currentReplayStep: state.currentReplayStep,
         isReplayMode: state.isReplayMode,
+        sessionPhase: (state as any).sessionPhase,
+        initialSessionData: (state as any).initialSessionData,
+        followUpSessionData: (state as any).followUpSessionData,
         // Don't persist pending state - it should be temporary
         // pendingRecommendedTests: state.pendingRecommendedTests,
         // pendingFrame: state.pendingFrame,

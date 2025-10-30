@@ -6,6 +6,7 @@ import { sampleCases } from "@/lib/data-models"
 import { EnhancedLearningInterface } from "@/components/enhanced-learning-interface"
 import { Button } from "@/components/ui/button"
 import { ArrowLeft } from "lucide-react"
+import { useShadowModeStore } from "@/shared/state/shadowModeStore"
 
 export interface LearningSession {
   id: string
@@ -16,6 +17,14 @@ export interface LearningSession {
   isComplete: boolean
   createdAt: string
   updatedAt: string
+  // Shadow mode store state snapshot
+  shadowModeState?: {
+    states: any[]
+    reportCache: any[]
+    currentStep: number
+    replayStates: any[]
+    currentReplayStep: number
+  }
 }
 
 export default function LearningPage() {
@@ -24,62 +33,108 @@ export default function LearningPage() {
   const [session, setSession] = useState<LearningSession | null>(null)
   const [medicalCase, setMedicalCase] = useState<any>(null)
   const [isLoading, setIsLoading] = useState(true)
+  
+  // Get shadow mode store state
+  const shadowModeStore = useShadowModeStore()
 
   useEffect(() => {
-    console.log("Loading case with ID:", caseId)
+    console.log("🔍 [LEARN PAGE] Loading case with ID:", caseId)
     let medicalCase = sampleCases.find((c) => c.id === caseId)
     
     // If not found in sample cases, check localStorage for generated cases
     if (!medicalCase) {
-      console.log("Case not found in sample cases, checking localStorage...")
+      console.log("🔍 [LEARN PAGE] Case not found in sample cases, checking localStorage...")
       const generatedCaseData = localStorage.getItem('generatedCase')
       if (generatedCaseData) {
         try {
           const generatedCase = JSON.parse(generatedCaseData)
-          console.log("Found generated case in localStorage:", generatedCase.id)
-          // For custom cases, use the case from localStorage regardless of ID mismatch
-          // The localStorage contains the actual generated case data
+          console.log("✅ [LEARN PAGE] Found generated case in localStorage:", generatedCase.id)
           medicalCase = generatedCase
-          console.log("Using generated case from localStorage (ID may differ from URL)")
         } catch (parseError) {
-          console.error("Error parsing generated case:", parseError)
+          console.error("❌ [LEARN PAGE] Error parsing generated case:", parseError)
         }
-      } else {
-        console.log("No generated case found in localStorage")
       }
-    } else {
-      console.log("Found case in sample cases")
     }
     
-    console.log("Final medical case data:", medicalCase)
-    
     if (!medicalCase) {
+      console.log("❌ [LEARN PAGE] No medical case found")
       setIsLoading(false)
       return
     }
     
     setMedicalCase(medicalCase)
 
-    // Check if there's an existing session in localStorage
-    const existingSessionData = localStorage.getItem(`learn_${caseId}`)
-    let existingSession = null
+    // Get the persisted shadow mode store state (Zustand with persist middleware)
+    // The shadow mode store is already persisted, so we just need to load the session
+    const storageKey = 'shadow-mode-store'
+    const persistedData = localStorage.getItem(storageKey)
     
-    if (existingSessionData) {
+    let existingSession = null
+    let hasShadowModeData = false
+    
+    if (persistedData) {
       try {
-        existingSession = JSON.parse(existingSessionData)
+        const parsed = JSON.parse(persistedData)
+        const storeState = parsed.state
+        
+        console.log("📦 [LEARN PAGE] Found shadow mode store data:", {
+          states: storeState?.states?.length || 0,
+          reports: storeState?.reportCache?.length || 0,
+          currentStep: storeState?.currentStep
+        })
+        
+        // Check if there's shadow mode data for this case
+        if (storeState && (storeState.states?.length > 0 || storeState.reportCache?.length > 0)) {
+          hasShadowModeData = true
+          console.log("✅ [LEARN PAGE] Shadow mode data exists - will restore state")
+        }
       } catch (error) {
-        console.error("Error parsing existing session:", error)
+        console.error("❌ [LEARN PAGE] Error parsing shadow mode store:", error)
+      }
+    }
+
+    // Check for legacy localStorage session
+    const legacySessionData = localStorage.getItem(`learn_${caseId}`)
+    if (legacySessionData) {
+      try {
+        const legacySession = JSON.parse(legacySessionData)
+        console.log("📜 [LEARN PAGE] Found legacy localStorage session")
+        
+        // If no shadow mode data exists, use legacy session
+        if (!hasShadowModeData) {
+          existingSession = legacySession
+        }
+      } catch (error) {
+        console.error("❌ [LEARN PAGE] Error parsing legacy session:", error)
       }
     }
 
     if (existingSession) {
-      // Ensure updatedAt exists for backward compatibility
+      console.log("🔄 [LEARN PAGE] Restoring existing session from localStorage")
       if (!existingSession.updatedAt) {
         existingSession.updatedAt = existingSession.createdAt || new Date().toISOString()
       }
       setSession(existingSession)
+    } else if (hasShadowModeData) {
+      // Create session from shadow mode store data
+      console.log("🔄 [LEARN PAGE] Creating session from shadow mode store")
+      const now = new Date().toISOString()
+      const newSession: LearningSession = {
+        id: `learn_${caseId}`,
+        caseId,
+        disease: medicalCase.disease,
+        patientProfile: medicalCase.patientProfile,
+        conversation: [], // Conversation is tracked in shadow mode store
+        isComplete: false,
+        createdAt: now,
+        updatedAt: now,
+      }
+      setSession(newSession)
     } else {
-      // Create new learning session
+      // Create new learning session and reset shadow mode store
+      console.log("✨ [LEARN PAGE] Creating new learning session")
+      shadowModeStore.reset()
+      
       const now = new Date().toISOString()
       const newSession: LearningSession = {
         id: `learn_${caseId}`,
@@ -92,15 +147,23 @@ export default function LearningPage() {
         updatedAt: now,
       }
       setSession(newSession)
-      localStorage.setItem(`learn_${caseId}`, JSON.stringify(newSession))
     }
 
     setIsLoading(false)
-  }, [caseId])
+  }, [caseId, shadowModeStore])
 
   const handleSessionUpdate = (updatedSession: LearningSession) => {
+    console.log("💾 [LEARN PAGE] Session updated - shadow mode store is auto-persisted via Zustand")
     setSession(updatedSession)
-    localStorage.setItem(`learn_${caseId}`, JSON.stringify(updatedSession))
+    
+    // Keep legacy localStorage for backward compatibility (optional)
+    // The main state is now in shadow mode store which auto-persists
+    const legacySession = {
+      ...updatedSession,
+      // Don't duplicate shadow mode store data in legacy storage
+      shadowModeState: undefined
+    }
+    localStorage.setItem(`learn_${caseId}`, JSON.stringify(legacySession))
   }
 
   if (isLoading) {

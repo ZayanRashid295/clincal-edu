@@ -5,14 +5,19 @@ import { openai } from '@ai-sdk/openai'
 export async function POST(request: NextRequest) {
   try {
     console.log('🔍 [DIFFERENTIAL DIAGNOSIS API] Starting differential diagnosis generation...')
-    const { currentCase, patientInfo, doctorQuestion, doctorThought, patientResponse, reports = [] } = await request.json()
+    const body = await request.json()
+    const { currentCase, patientInfo, doctorQuestion, doctorThought, patientResponse } = body
+    const reports = body.reports || []
+    const mode = body.mode as ('initial' | 'follow-up' | undefined)
+    const isFollowUp = mode === 'follow-up' || body.isFollowUp === true
     
     console.log('📋 [DIFFERENTIAL DIAGNOSIS API] Request data:', { 
       hasCase: !!currentCase,
       hasQuestion: !!doctorQuestion,
       hasThought: !!doctorThought,
       hasResponse: !!patientResponse,
-      reportsCount: Array.isArray(reports) ? reports.length : 0
+      reportsCount: Array.isArray(reports) ? reports.length : 0,
+      mode: mode || (body.isFollowUp ? 'follow-up' : 'initial')
     })
 
     // Ensure API key is available
@@ -45,6 +50,8 @@ Recent clinical interaction:
 - Doctor Question: ${doctorQuestion || 'N/A'}
 - Doctor's Clinical Reasoning: ${doctorThought || 'N/A'}
 - Patient Response: ${patientResponse || 'N/A'}
+
+${isFollowUp ? `FOLLOW-UP CONTEXT\n- This is a follow-up visit; integrate available report findings into your probabilities and reasons.\n- Do not recommend generating the same tests unless a clinically new rationale exists.\n` : ''}
 
 Generate 4 realistic medical conditions with probabilities that sum to 100. Reference available reports in your reasoning. Return ONLY the JSON array, no markdown formatting.`
 

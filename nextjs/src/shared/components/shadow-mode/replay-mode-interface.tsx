@@ -23,7 +23,9 @@ import {
   Lightbulb,
   ClipboardList,
   Pill,
-  FlaskConical
+  FlaskConical,
+  X,
+  MessageCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
@@ -41,12 +43,21 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
     prevReplayState,
     getCurrentReplayState,
     getCurrentStateReports,
-    exitReplayMode
+    exitReplayMode,
+    sessionPhase,
+    getInitialSessionData,
+    getFollowUpSessionData
   } = useShadowModeStore();
 
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [autoPlaySpeed, setAutoPlaySpeed] = useState(3000); // 3 seconds
   const [expandedReports, setExpandedReports] = useState<Set<string>>(new Set());
+  const [selectedSession, setSelectedSession] = useState<'initial' | 'follow-up'>('initial');
+
+  // Get both session data
+  const initialSessionData = getInitialSessionData();
+  const followUpSessionData = getFollowUpSessionData();
+  const hasFollowUp = !!followUpSessionData;
 
   const currentState = getCurrentReplayState();
   const currentReports = getCurrentStateReports();
@@ -148,7 +159,16 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
 
   if (!isReplayMode || !currentState) {
     return (
-      <div className="flex items-center justify-center h-64">
+      <div className="flex items-center justify-center h-64 relative">
+        {/* Close button for empty state */}
+        <button
+          onClick={onExitReplay}
+          className="absolute top-4 right-4 w-8 h-8 bg-gray-200 dark:bg-slate-700 hover:bg-gray-300 dark:hover:bg-slate-600 rounded-full flex items-center justify-center transition-colors"
+          title="Close replay mode"
+        >
+          <X className="w-4 h-4 text-gray-700 dark:text-gray-300" />
+        </button>
+        
         <div className="text-center">
           <Activity className="w-12 h-12 text-gray-400 mx-auto mb-4" />
           <p className="text-gray-500">No replay states available</p>
@@ -162,16 +182,102 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
 
   return (
     <div className="space-y-6">
+      {/* Session Phase Toggle - Only show if follow-up session exists */}
+      {hasFollowUp && (
+        <Card className="bg-gradient-to-r from-blue-50 to-purple-50 dark:from-blue-900/20 dark:to-purple-900/20 border-2 border-blue-200 dark:border-blue-700">
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <Activity className="w-6 h-6 text-blue-600 dark:text-blue-400" />
+                <div>
+                  <h3 className="font-semibold text-gray-900 dark:text-gray-100">Consultation Session View</h3>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">Toggle between initial and follow-up consultations</p>
+                </div>
+              </div>
+              
+              {/* Session Toggle Slider */}
+              <div className="flex items-center gap-3 bg-white dark:bg-slate-800 rounded-lg p-1 shadow-sm">
+                <button
+                  onClick={() => setSelectedSession('initial')}
+                  className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
+                    selectedSession === 'initial'
+                      ? 'bg-blue-600 text-white shadow-md'
+                      : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Stethoscope className="w-4 h-4" />
+                    Initial Consultation
+                  </div>
+                </button>
+                <button
+                  onClick={() => setSelectedSession('follow-up')}
+                  className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
+                    selectedSession === 'follow-up'
+                      ? 'bg-emerald-600 text-white shadow-md'
+                      : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <CheckCircle className="w-4 h-4" />
+                    Follow-Up Consultation
+                  </div>
+                </button>
+              </div>
+            </div>
+            
+            {/* Session Summary Info */}
+            <div className="mt-4 grid grid-cols-2 gap-4">
+              <div className="bg-white dark:bg-slate-800 rounded-lg p-3 border border-gray-200 dark:border-slate-700">
+                <h4 className="text-xs font-semibold text-gray-600 dark:text-gray-400 mb-2">Initial Consultation</h4>
+                <div className="space-y-1 text-sm">
+                  <div className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
+                    <MessageCircle className="w-3 h-3" />
+                    {initialSessionData?.conversation.length || 0} messages
+                  </div>
+                  <div className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
+                    <FlaskConical className="w-3 h-3" />
+                    {initialSessionData?.reports.length || 0} reports
+                  </div>
+                </div>
+              </div>
+              
+              {followUpSessionData && (
+                <div className="bg-white dark:bg-slate-800 rounded-lg p-3 border border-emerald-200 dark:border-emerald-700">
+                  <h4 className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mb-2">Follow-Up Consultation</h4>
+                  <div className="space-y-1 text-sm">
+                    <div className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
+                      <MessageCircle className="w-3 h-3" />
+                      {followUpSessionData.conversation.length} messages
+                    </div>
+                    <div className="flex items-center gap-2 text-gray-700 dark:text-gray-300">
+                      <FlaskConical className="w-3 h-3" />
+                      {followUpSessionData.reports.length} reports
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    
       {/* Header with navigation controls */}
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-gradient-to-r from-purple-500 to-pink-600 rounded-full flex items-center justify-center">
+              <div className={`w-10 h-10 rounded-full flex items-center justify-center ${
+                selectedSession === 'follow-up' 
+                  ? 'bg-gradient-to-r from-emerald-500 to-teal-600' 
+                  : 'bg-gradient-to-r from-purple-500 to-pink-600'
+              }`}>
                 <Play className="w-5 h-5 text-white" />
               </div>
               <div>
-                <CardTitle className="text-xl">Replay Mode</CardTitle>
+                <CardTitle className="text-xl">
+                  {selectedSession === 'follow-up' ? 'Follow-Up Session Replay' : 'Initial Session Replay'}
+                </CardTitle>
                 <p className="text-sm text-gray-600">
                   State {currentReplayStep + 1} of {replayStates.length}
                 </p>
@@ -179,6 +285,15 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
             </div>
             
             <div className="flex items-center gap-2">
+              {/* Close button - just closes the replay modal without exiting replay mode */}
+              <button
+                onClick={onExitReplay}
+                className="w-8 h-8 bg-gray-200 dark:bg-slate-700 hover:bg-gray-300 dark:hover:bg-slate-600 rounded-full flex items-center justify-center transition-colors"
+                title="Close replay mode"
+              >
+                <X className="w-4 h-4 text-gray-700 dark:text-gray-300" />
+              </button>
+              
               <Button
                 variant="outline"
                 size="sm"

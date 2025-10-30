@@ -164,13 +164,15 @@ Generate a comprehensive, professional SOAP note following standard U.S. medical
 - Red flags to watch for
 
 CRITICAL FORMATTING REQUIREMENTS:
-1. Use **bold markdown** for section headers: **SUBJECTIVE:**, **OBJECTIVE:**, **ASSESSMENT:**, **PLAN:**
-2. Write in complete sentences and paragraphs, not bullet points (except in Plan section)
-3. Be specific and detailed - this is a legal medical document
-4. Include all relevant information from the conversation
-5. In the Plan section, list diagnostic tests clearly so they can be parsed
-6. Be realistic and clinically appropriate
-7. Do NOT include information not mentioned or implied in the conversation
+1. Use **bold markdown** for ALL section headers and subheadings - EVERY heading must be bold: **SUBJECTIVE:**, **OBJECTIVE:**, **ASSESSMENT:**, **PLAN:**
+2. Make subheadings bold too (e.g., **Chief Complaint:**, **Physical Examination:**, **Vital Signs:**, etc.)
+3. Write in complete sentences and paragraphs, not bullet points (except in Plan section)
+4. Add proper spacing between sections - include 2 blank lines between each major section (SUBJECTIVE, OBJECTIVE, ASSESSMENT, PLAN) for better readability
+5. Be specific and detailed - this is a legal medical document
+6. Include all relevant information from the conversation
+7. In the Plan section, list diagnostic tests clearly so they can be parsed
+8. Be realistic and clinically appropriate
+9. Do NOT include information not mentioned or implied in the conversation
 
 Generate the SOAP note now:`;
 

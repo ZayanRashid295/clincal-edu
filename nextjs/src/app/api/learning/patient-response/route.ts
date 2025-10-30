@@ -5,7 +5,11 @@ import { openai } from '@ai-sdk/openai'
 export async function POST(request: NextRequest) {
   try {
     console.log('🔍 [PATIENT RESPONSE API] Starting patient response generation...')
-    const { question, context, currentCase } = await request.json()
+    const body = await request.json()
+    const { question, context, currentCase } = body
+    const mode = body.mode as ('initial' | 'follow-up' | undefined)
+    const isFollowUp = mode === 'follow-up' || body.isFollowUp === true || context?.isFollowUp === true
+    const reports = Array.isArray(context?.reports) ? context.reports : []
     
     console.log('📋 [PATIENT RESPONSE API] Request data:', { 
       question, 
@@ -20,6 +24,7 @@ export async function POST(request: NextRequest) {
     }
 
     const { disease, symptoms, patientProfile } = context
+    const reportsBlock = reports.length > 0 ? `\nKnown test results available to you as a patient (you may reference naturally if relevant):\n${reports.map((r: any) => `- ${r.type}: ${r.summary || r.fullReport || ''}`).join('\n')}` : ''
 
     const { text } = await generateText({
       model: openai("gpt-4o-mini"),
@@ -43,6 +48,7 @@ IMPORTANT PATIENT AGENT RULES:
 8. If asked about something unrelated to your condition, gently redirect to your symptoms
 9. NEVER reveal the exact diagnosis name unless specifically asked in a way a patient would know it
 10. You are aware of any test results that have been performed and can reference them naturally
+${isFollowUp ? `\nFOLLOW-UP CONTEXT\n- This is a follow-up visit; it is appropriate to acknowledge previously completed tests if relevant to the doctor's question.${reportsBlock}\n` : ''}
 
 Respond to the doctor's questions naturally and realistically. Keep responses under 2 sentences.`,
       prompt: `The doctor asks: "${question}"

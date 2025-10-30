@@ -70,6 +70,9 @@ export function MedicalReportModal({
     
     setIsCopying(true);
     try {
+      // Use raw_content if available (full LLM-generated report), otherwise fall back to findings
+      const reportContent = report.raw_content || report.findings || 'No report content available';
+      
       const reportText = `
 MEDICAL REPORT
 ==============
@@ -80,14 +83,7 @@ Gender: ${report.gender}
 Report Type: ${report.report_type}
 Generated: ${new Date(report.generated_at).toLocaleString()}
 
-FINDINGS:
-${report.findings}
-
-IMPRESSION:
-${report.impression}
-
-RECOMMENDATIONS:
-${report.recommendations}
+${reportContent}
       `.trim();
 
       await navigator.clipboard.writeText(reportText);
@@ -104,6 +100,14 @@ ${report.recommendations}
     
     setIsDownloading(true);
     try {
+      // Use raw_content if available (full LLM-generated report), otherwise fall back to findings
+      const reportContent = report.raw_content || report.findings || 'No report content available';
+      
+      // Convert markdown to HTML for better display
+      const formattedContent = reportContent
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\n/g, '<br>');
+      
       // Create a simple HTML document for PDF generation
       const htmlContent = `
         <!DOCTYPE html>
@@ -114,9 +118,9 @@ ${report.recommendations}
             body { font-family: Arial, sans-serif; margin: 40px; line-height: 1.6; }
             .header { border-bottom: 2px solid #333; padding-bottom: 20px; margin-bottom: 30px; }
             .section { margin-bottom: 25px; }
-            .section h3 { color: #2563eb; border-bottom: 1px solid #e5e7eb; padding-bottom: 5px; }
             .patient-info { background: #f8fafc; padding: 15px; border-radius: 8px; margin-bottom: 20px; }
             .timestamp { color: #6b7280; font-size: 0.9em; }
+            .report-content { white-space: pre-wrap; }
           </style>
         </head>
         <body>
@@ -132,18 +136,7 @@ ${report.recommendations}
           </div>
           
           <div class="section">
-            <h3>Clinical Findings</h3>
-            <p>${report.findings}</p>
-          </div>
-          
-          <div class="section">
-            <h3>Clinical Impression</h3>
-            <p>${report.impression}</p>
-          </div>
-          
-          <div class="section">
-            <h3>Recommendations</h3>
-            <p>${report.recommendations}</p>
+            <div class="report-content">${formattedContent}</div>
           </div>
         </body>
         </html>
@@ -224,57 +217,24 @@ ${report.recommendations}
             </CardContent>
           </Card>
 
-          {/* Clinical Findings */}
+          {/* Full Report Content - LLM Generated with Test-Specific Sections */}
           <Card className="border border-gray-300 shadow-sm bg-white">
             <CardHeader className="pb-4 bg-gray-50 border-b border-gray-300">
               <CardTitle className="flex items-center gap-2 text-xl text-black font-semibold">
-                <Stethoscope className="h-5 w-5 text-black" />
-                Clinical Findings
+                <FileText className="h-5 w-5 text-black" />
+                Medical Report
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-6">
-              <div className="bg-white border border-gray-300 p-6 rounded-lg">
-                <div className="prose prose-sm max-w-none text-black">
+              <div className="bg-gradient-to-br from-slate-50 to-blue-50 border border-gray-300 p-6 rounded-lg">
+                <div className="prose prose-sm max-w-none text-black
+                  prose-headings:text-slate-900
+                  prose-p:text-slate-700
+                  prose-strong:text-slate-900
+                  prose-ul:text-slate-700
+                  prose-ol:text-slate-700">
                   <ReactMarkdown>
-                    {report.findings}
-                  </ReactMarkdown>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Clinical Impression */}
-          <Card className="border border-gray-300 shadow-sm bg-white">
-            <CardHeader className="pb-4 bg-gray-50 border-b border-gray-300">
-              <CardTitle className="flex items-center gap-2 text-xl text-black font-semibold">
-                <CheckCircle className="h-5 w-5 text-black" />
-                Clinical Impression
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-6">
-              <div className="bg-white border border-gray-300 p-6 rounded-lg">
-                <div className="prose prose-sm max-w-none text-black">
-                  <ReactMarkdown>
-                    {report.impression}
-                  </ReactMarkdown>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Recommendations */}
-          <Card className="border border-gray-300 shadow-sm bg-white">
-            <CardHeader className="pb-4 bg-gray-50 border-b border-gray-300">
-              <CardTitle className="flex items-center gap-2 text-xl text-black font-semibold">
-                <Lightbulb className="h-5 w-5 text-black" />
-                Recommendations
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-6">
-              <div className="bg-white border border-gray-300 p-6 rounded-lg">
-                <div className="prose prose-sm max-w-none text-black">
-                  <ReactMarkdown>
-                    {report.recommendations}
+                    {report.raw_content || report.findings || 'Report content not available'}
                   </ReactMarkdown>
                 </div>
               </div>

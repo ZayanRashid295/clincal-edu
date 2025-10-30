@@ -485,21 +485,52 @@ export default function ShadowModeContent({
     loadCases();
   }, [isAuthenticated, user]); // Depend on authentication state
 
-  // Check for incomplete cases on component mount
+  // Check for incomplete cases on component mount AND auto-restore if coming from learning interface
   useEffect(() => {
-    const checkIncompleteCase = () => {
-      if (hasIncompleteCase()) {
+    const checkAndRestoreSession = () => {
+      // Check if there's a session to restore (from "Study Case More" button)
+      if (typeof window !== "undefined") {
+        const storedCase = localStorage.getItem("shadow-mode-selected-case");
+        const storedSession = localStorage.getItem("shadow-mode-current-session");
+        
+        console.log("🔍 [SHADOW MODE] Checking for existing session:", {
+          hasCase: !!storedCase,
+          hasSession: !!storedSession,
+          currentViewMode: viewMode,
+          currentCase: !!selectedCase,
+          currentSession: !!currentSession
+        });
+        
+        // If we're on landing page but have stored case/session data, auto-restore it
+        if (viewMode === "landing" && storedCase && storedSession && !selectedCase && !currentSession) {
+          try {
+            const caseData = JSON.parse(storedCase);
+            const sessionData = JSON.parse(storedSession);
+            
+            console.log("✅ [SHADOW MODE] Auto-restoring session from storage");
+            setSelectedCase(caseData);
+            setCurrentSession(sessionData);
+            setViewMode("learning");
+            return; // Exit early, don't show incomplete case popup
+          } catch (error) {
+            console.error("❌ [SHADOW MODE] Error restoring session:", error);
+          }
+        }
+      }
+      
+      // Otherwise, check for incomplete cases and show popup
+      if (hasIncompleteCase() && viewMode === "landing") {
         const incompleteData = getIncompleteCase();
         setIncompleteCaseData(incompleteData);
         setShowIncompleteCasePopup(true);
       }
     };
 
-    // Check for incomplete cases when component mounts and we're on landing page
-    if (viewMode === "landing") {
-      checkIncompleteCase();
+    // Run check when component mounts or viewMode changes to landing
+    if (viewMode === "landing" || (!selectedCase && !currentSession)) {
+      checkAndRestoreSession();
     }
-  }, [viewMode, hasIncompleteCase, getIncompleteCase]);
+  }, [viewMode, hasIncompleteCase, getIncompleteCase, selectedCase, currentSession, setSelectedCase, setCurrentSession, setViewMode]);
 
   // Debug logging to understand the state
   useEffect(() => {

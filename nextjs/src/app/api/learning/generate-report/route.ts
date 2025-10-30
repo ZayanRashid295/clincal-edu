@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
 
       const { text: reportContent } = await generateText({
         model: openai('gpt-4o'),
-        system: `You are an expert radiologist/pathologist/lab specialist generating detailed medical reports. Create highly realistic, test-specific reports with clinically accurate findings.
+        system: `You are an expert medical specialist (radiologist/pathologist/lab specialist) generating professional, test-specific medical reports. Create realistic, clinically accurate reports that follow the standard format and requirements for each specific type of medical test.
 
 PATIENT CONTEXT:
 - Name: ${patientInfo?.name || 'Patient'}
@@ -55,51 +55,43 @@ ${doctorThought || 'No clinical notes provided'}
 PATIENT INTERACTION HISTORY:
 ${conversationSummary}
 
-Generate a medical report for: **${testType}**
+TEST TO GENERATE: **${testType}**
 
 CRITICAL REQUIREMENTS:
-1. Base your findings on the patient's actual symptoms and clinical presentation
-2. Generate SPECIFIC, MEASURABLE findings (not generic statements)
-3. Include realistic abnormalities that correlate with the patient's condition
-4. Use proper medical terminology and reference ranges
-5. Make each section distinct and non-repetitive
-6. MUST use EXACTLY this format with bold headers
+1. Generate a PROFESSIONAL, REALISTIC medical report using the standard format for this specific test type
+2. Include ALL sections typically found in real ${testType} reports (e.g., for imaging: Clinical Indication, Technique, Findings, Impression; for lab tests: Test Name, Specimen Info, Results with reference ranges, Interpretation; for ECG: Rate, Rhythm, Axis, Intervals, ST/T changes, Interpretation)
+3. Base findings on the patient's actual symptoms and clinical presentation
+4. Use SPECIFIC, MEASURABLE values (not generic statements)
+5. Include realistic abnormalities that correlate with the patient's condition
+6. Use proper medical terminology and standard reference ranges
+7. CRITICAL: Format ALL section headers AND subheadings with bold markdown (**text**) - EVERY heading must be bold, including main sections and subsections (e.g., **Clinical Indication:**, **Findings:**, **Heart:**, **Lungs:**, etc.)
 
-REQUIRED OUTPUT FORMAT (use this EXACT structure):
+FORMAT GUIDELINES:
+- Use the standard professional format for ${testType} reports as typically seen in real clinical practice
+- Include appropriate sections based on test type (imaging reports differ from lab reports, ECG reports, pathology reports, etc.)
+- Use bold markdown (**text**) for ALL section headers AND subheadings - every heading must be bold
+- Include specific measurements, values, and technical details relevant to the test
+- Provide clear clinical interpretation and correlation with patient presentation
+- DO NOT use generic templates - make it specific to this patient and test type
 
-**Clinical Findings:**
+EXAMPLES OF TEST-SPECIFIC FORMATS (all section headers must be bold):
+- Imaging (CT/MRI/X-ray): **Clinical Indication:**, **Technique:**, **Comparison:**, **Findings:** (with bold subheadings like **Brain:**, **Chest:**, etc.), **Impression:**
+- Lab tests: **Specimen Type:**, **Test Results:** (with bold test names), **Critical Values:**, **Interpretation:**
+- ECG: **Rate:**, **Rhythm:**, **Axis:**, **Intervals:**, **ST Segment:**, **T Waves:**, **Interpretation:**
+- Pathology: **Specimen:**, **Gross Description:**, **Microscopic Findings:**, **Diagnosis:**
+- Ultrasound: **Clinical Indication:**, **Technique:**, **Findings:** (with bold organ names), **Measurements:**, **Doppler Findings:**, **Impression:**
 
-[Write detailed, specific technical findings here]
-- For imaging: measurements, densities, locations (e.g., "3.2 cm hyperdense lesion in right frontal lobe")
-- For labs: actual values with reference ranges (e.g., "Troponin I: 0.08 ng/mL (Normal: <0.04 ng/mL)")
-- For ECG: specific measurements (heart rate, intervals, ST changes)
-- Include both normal and abnormal findings
-- Use proper medical terminology
+CRITICAL: DO NOT INCLUDE THE FOLLOWING PLACEHOLDER FIELDS:
+- Date: [Insert Date] or similar date placeholders
+- Referring Physician: [Insert Physician Name] or similar physician placeholders
+- Facility: [Insert Facility Name] or similar facility placeholders
+- Contact Information: [Insert Contact Information] or any contact details
+- Signature: [Name of interpreting physician] or any signature fields
+- Provider information or credentials
+- Any other administrative placeholder fields
 
-**Clinical Impression:**
-
-[Write 2-3 sentence diagnostic interpretation here]
-- What the findings mean clinically
-- Correlation with patient's symptoms
-- Possible diagnoses
-- DO NOT repeat the detailed findings
-
-**Recommendations:**
-
-[Write 3-5 numbered specific recommendations here]
-1. [Specific action with timeframe]
-2. [Follow-up test or consultation]
-3. [Additional evaluation]
-4. [Treatment consideration]
-5. [Lifestyle or monitoring advice]
-
-CRITICAL FORMAT RULES:
-- Start each section with EXACTLY: "**Clinical Findings:**" or "**Clinical Impression:**" or "**Recommendations:**"
-- Use bold markdown (**text**) for section headers
-- Add blank line after each section header
-- DO NOT include any other headers or sections
-- DO NOT repeat content between sections`,
-        prompt: `Generate a comprehensive, clinically accurate ${testType} report that reflects the patient's specific condition and symptoms. Ensure findings are detailed and correlate with their presentation. Use the EXACT format specified with bold headers.`,
+Focus ONLY on the clinical content of the report. Generate a complete, professional report appropriate for ${testType}.`,
+        prompt: `Generate a comprehensive, clinically accurate ${testType} report for this patient. Use the standard professional format typically used for ${testType} reports in real clinical practice. Base all findings on the patient's symptoms and clinical context. Include specific measurements and correlate with their presentation.`,
         temperature: 0.8,
       })
 
@@ -126,143 +118,48 @@ CRITICAL FORMAT RULES:
 }
 
 function parseMedicalReport(content: string, patientInfo: any, reportType: string) {
-  console.log('📄 [PARSE] Starting to parse report content...')
-  console.log('📄 [PARSE] Content preview:', content.substring(0, 200))
+  console.log('📄 [PARSE] Processing report content...')
+  console.log('📄 [PARSE] Report type:', reportType)
+  console.log('📄 [PARSE] Content length:', content.length)
+  console.log('📄 [PARSE] Content preview:', content.substring(0, 150))
   
-  let findings = ''
-  let impression = ''
-  let recommendations = ''
+  // Extract a brief summary/impression for quick reference
+  // Look for common impression/conclusion/interpretation sections
+  const impressionPatterns = [
+    /\*\*Impression:\*\*\s*([\s\S]*?)(?=\*\*|$)/i,
+    /\*\*Clinical Impression:\*\*\s*([\s\S]*?)(?=\*\*|$)/i,
+    /\*\*Interpretation:\*\*\s*([\s\S]*?)(?=\*\*|$)/i,
+    /\*\*Conclusion:\*\*\s*([\s\S]*?)(?=\*\*|$)/i,
+    /\*\*Diagnosis:\*\*\s*([\s\S]*?)(?=\*\*|$)/i
+  ]
   
-  // Method 1: Split by bold markdown headers (**Section Name:**)
-  const boldHeaderPattern = /\*\*(Clinical Findings|Clinical Impression|Recommendations):\*\*/gi
-  const matches: RegExpExecArray[] = []
-  let match: RegExpExecArray | null
-  while ((match = boldHeaderPattern.exec(content)) !== null) {
-    matches.push(match)
-  }
-  
-  if (matches.length > 0) {
-    console.log('📄 [PARSE] Found bold markdown headers:', matches.length)
-    
-    for (let i = 0; i < matches.length; i++) {
-      const currentMatch = matches[i]
-      const sectionName = currentMatch[1].toLowerCase()
-      const startIndex = currentMatch.index + currentMatch[0].length
-      const endIndex = i < matches.length - 1 ? matches[i + 1].index : content.length
-      const sectionContent = content.substring(startIndex, endIndex).trim()
-      
-      if (sectionName.includes('findings')) {
-        findings = sectionContent
-        console.log('📄 [PARSE] Extracted findings:', sectionContent.substring(0, 100))
-      } else if (sectionName.includes('impression')) {
-        impression = sectionContent
-        console.log('📄 [PARSE] Extracted impression:', sectionContent.substring(0, 100))
-      } else if (sectionName.includes('recommendation')) {
-        recommendations = sectionContent
-        console.log('📄 [PARSE] Extracted recommendations:', sectionContent.substring(0, 100))
-      }
+  let summary = ''
+  for (const pattern of impressionPatterns) {
+    const match = content.match(pattern)
+    if (match && match[1]) {
+      summary = match[1].trim().substring(0, 200) // First 200 chars of impression
+      console.log('📄 [PARSE] Extracted summary from impression section')
+      break
     }
   }
   
-  // Method 2: Try regular markdown headers (## or #)
-  if (!findings || !impression || !recommendations) {
-    console.log('📄 [PARSE] Trying regular markdown headers...')
-    const headerPattern = /^#{1,3}\s*\*?\*?(Clinical Findings|Clinical Impression|Recommendations):?\*?\*?$/gim
-    const headerMatches: RegExpExecArray[] = []
-    let headerMatch: RegExpExecArray | null
-    while ((headerMatch = headerPattern.exec(content)) !== null) {
-      headerMatches.push(headerMatch)
+  // If no impression section found, use first 200 characters as summary
+  if (!summary) {
+    const cleanContent = content.replace(/\*\*/g, '').trim()
+    summary = cleanContent.substring(0, 200)
+    if (cleanContent.length > 200) {
+      summary += '...'
     }
-    
-    if (headerMatches.length > 0) {
-      console.log('📄 [PARSE] Found regular headers:', headerMatches.length)
-      
-      for (let i = 0; i < headerMatches.length; i++) {
-        const currentMatch = headerMatches[i]
-        const sectionName = currentMatch[1].toLowerCase()
-        const startIndex = currentMatch.index + currentMatch[0].length
-        const endIndex = i < headerMatches.length - 1 ? headerMatches[i + 1].index : content.length
-        const sectionContent = content.substring(startIndex, endIndex).trim()
-        
-        if (sectionName.includes('findings')) {
-          findings = sectionContent
-        } else if (sectionName.includes('impression')) {
-          impression = sectionContent
-        } else if (sectionName.includes('recommendation')) {
-          recommendations = sectionContent
-        }
-      }
-    }
+    console.log('📄 [PARSE] Using first 200 chars as summary')
   }
-  
-  // Method 3: Line-by-line parsing with section headers
-  if (!findings || !impression || !recommendations) {
-    console.log('📄 [PARSE] Trying line-by-line parsing...')
-    const lines = content.split('\n')
-    let currentSection = ''
-    
-    for (const line of lines) {
-      const trimmedLine = line.trim()
-      const lowerLine = trimmedLine.toLowerCase()
-      
-      // Check if this line is a section header
-      if (lowerLine.includes('clinical findings') || lowerLine.match(/^\*?\*?findings:?\*?\*?$/i)) {
-        currentSection = 'findings'
-        console.log('📄 [PARSE] Found findings section header')
-        continue
-      } else if (lowerLine.includes('clinical impression') || lowerLine.match(/^\*?\*?impression:?\*?\*?$/i)) {
-        currentSection = 'impression'
-        console.log('📄 [PARSE] Found impression section header')
-        continue
-      } else if (lowerLine.includes('recommendation')) {
-        currentSection = 'recommendations'
-        console.log('📄 [PARSE] Found recommendations section header')
-        continue
-      }
-      
-      // Add content to current section (skip empty lines and header markers)
-      if (currentSection && trimmedLine && !trimmedLine.match(/^#{1,6}\s/)) {
-        switch (currentSection) {
-          case 'findings':
-            findings += line + '\n'
-            break
-          case 'impression':
-            impression += line + '\n'
-            break
-          case 'recommendations':
-            recommendations += line + '\n'
-            break
-        }
-      }
-    }
-  }
-  
-  // Clean up the content
-  findings = findings.trim()
-  impression = impression.trim()
-  recommendations = recommendations.trim()
-  
-  console.log('📄 [PARSE] Final extraction results:')
-  console.log('  - Findings length:', findings.length)
-  console.log('  - Impression length:', impression.length)
-  console.log('  - Recommendations length:', recommendations.length)
-  
-  // Fallback if parsing still failed - try to split content intelligently
-  if (!findings || !impression || !recommendations) {
-    console.log('⚠️ [PARSE] Parsing failed, using fallback split')
-    const contentLength = content.length
-    findings = content.substring(0, Math.floor(contentLength * 0.5)).trim()
-    impression = content.substring(Math.floor(contentLength * 0.5), Math.floor(contentLength * 0.75)).trim()
-    recommendations = content.substring(Math.floor(contentLength * 0.75)).trim()
-  }
+
+  console.log('📄 [PARSE] Summary extracted:', summary.substring(0, 100))
 
   return {
     type: reportType,
-    summary: impression || 'Clinical assessment completed',
+    summary: summary || 'Medical report generated',
     fullReport: content,
-    findings: findings || 'No findings extracted',
-    impression: impression || 'Clinical assessment completed',
-    recommendations: recommendations || 'Follow-up as clinically indicated',
+    reportContent: content, // Full LLM-generated content with all sections
     timestamp: new Date().toISOString()
   }
 }
