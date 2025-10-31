@@ -46,6 +46,7 @@ interface AnimatedReportCardsProps {
   reports: GeneratedReport[];
   onContinueConversation: () => void;
   onReportAction?: (reportId: string, action: 'copy' | 'download') => void;
+  onReportClick?: (reportIndex: number) => void; // New prop for clicking on report
   isGenerating?: boolean;
   generationProgress?: { completed: number; total: number };
 }
@@ -80,6 +81,7 @@ export function AnimatedReportCards({
   reports,
   onContinueConversation,
   onReportAction,
+  onReportClick,
   isGenerating = false,
   generationProgress
 }: AnimatedReportCardsProps) {
@@ -254,7 +256,16 @@ ${reportContent}
               }}
               className={`transition-all duration-300 ${isSliding ? 'transform -translate-x-full opacity-0' : ''}`}
             >
-              <Card className={`border-2 ${colorClass} hover:shadow-lg dark:hover:shadow-slate-900/50 transition-all duration-200`}>
+              <Card 
+                className={`border-2 ${colorClass} hover:shadow-lg dark:hover:shadow-slate-900/50 transition-all duration-200 ${onReportClick ? 'cursor-pointer' : ''}`}
+                onClick={(e) => {
+                  // Only trigger if clicking on the card itself, not buttons
+                  if ((e.target as HTMLElement).closest('button')) {
+                    return;
+                  }
+                  onReportClick?.(index);
+                }}
+              >
                 <CardHeader className="pb-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">

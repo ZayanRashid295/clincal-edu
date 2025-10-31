@@ -231,6 +231,10 @@ export const useShadowModeStore = create<ShadowModeStore>()(
           replayStates: [],
           currentReplayStep: 0,
           isReplayMode: false,
+          // Reset session phase data
+          sessionPhase: 'initial',
+          initialSessionData: null,
+          followUpSessionData: null,
         });
       },
 

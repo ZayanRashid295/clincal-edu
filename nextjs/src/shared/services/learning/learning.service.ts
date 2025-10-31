@@ -69,8 +69,33 @@ class LearningService {
 
   // Learning Cases
   async getAllCases(): Promise<MedicalCase[]> {
-    console.log("🌐 API CALL: GET /learning/cases");
-    return this.makeRequest<MedicalCase[]>("/learning/cases");
+    console.log("🌐 API CALL: GET /api/learning/cases");
+    // Use Next.js API route which proxies to backend
+    // This handles CORS and authentication properly
+    const token = localStorage.getItem("access_token");
+    const url = "/api/learning/cases";
+    
+    const headers: HeadersInit = {
+      "Content-Type": "application/json",
+    };
+    
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    
+    const response = await fetch(url, {
+      method: "GET",
+      headers,
+    });
+    
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(
+        errorData.message || `HTTP error! status: ${response.status}`
+      );
+    }
+    
+    return response.json();
   }
 
   async getCaseById(id: string): Promise<MedicalCase> {

@@ -50,10 +50,21 @@ IMPORTANT PATIENT AGENT RULES:
 10. You are aware of any test results that have been performed and can reference them naturally
 ${isFollowUp ? `\nFOLLOW-UP CONTEXT\n- This is a follow-up visit; it is appropriate to acknowledge previously completed tests if relevant to the doctor's question.${reportsBlock}\n` : ''}
 
-Respond to the doctor's questions naturally and realistically. Keep responses under 2 sentences.`,
+Respond to the doctor's questions naturally and realistically. Keep responses under 2 sentences.
+
+CRITICAL RESPONSE RULES:
+- Answer the SPECIFIC question the doctor asked - do not go off-topic
+- If the doctor asks about surgery, answer about surgery - don't talk about unrelated symptoms
+- If the doctor asks about recovery, answer about recovery - don't repeat information already shared
+- Stay focused on what was asked
+- Be concise and direct - address the question directly`,
       prompt: `The doctor asks: "${question}"
 
-Respond as the patient with ${disease}. You know your exact condition and all associated information. Be realistic, descriptive, and stay in character. Answer consistently with your condition. Keep response under 2 sentences.`,
+IMPORTANT: Answer ONLY what the doctor asked. Do not go off-topic or repeat information you've already shared.
+
+Respond as the patient with ${disease}. You know your exact condition and all associated information. Be realistic, descriptive, and stay in character. Answer consistently with your condition. 
+
+Focus on answering the specific question asked. Keep response under 2 sentences and directly address what the doctor asked.`,
     })
 
     console.log('✅ [PATIENT RESPONSE API] Generated response:', text)

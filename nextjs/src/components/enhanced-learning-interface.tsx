@@ -124,9 +124,11 @@ export function EnhancedLearningInterface({
   // Helper: merged conversation for prompts (initial + current in follow-up)
   const getConversationForPrompt = (): ChatMessage[] => {
     const currentConv = (session?.conversation || []) as ChatMessage[];
-    if (sessionPhase === 'follow-up') {
+    if (getCurrentSessionPhase() === 'follow-up') {
       const initialConv = (getInitialSessionData?.() as any)?.conversation || [];
-      return [...initialConv, ...currentConv];
+      const merged = [...initialConv, ...currentConv];
+      console.log(`📊 [CONVERSATION MERGE] Initial: ${initialConv.length}, Current: ${currentConv.length}, Merged: ${merged.length}`);
+      return merged;
     }
     return currentConv;
   };
@@ -201,7 +203,13 @@ export function EnhancedLearningInterface({
     getCurrentStateReports,
   } = shadowStore;
   // Session phase management (from store - use fallback defaults)
-  const sessionPhase: 'initial' | 'follow-up' = shadowStore.getSessionPhase ? shadowStore.getSessionPhase() : (shadowStore.sessionPhase || 'initial');
+  // Helper function to always get current session phase from store (not stale)
+  const getCurrentSessionPhase = useCallback((): 'initial' | 'follow-up' => {
+    const currentPhase = shadowStore.getSessionPhase ? shadowStore.getSessionPhase() : (shadowStore.sessionPhase || 'initial');
+    return currentPhase;
+  }, [shadowStore]);
+  
+  const sessionPhase: 'initial' | 'follow-up' = getCurrentSessionPhase();
   const moveToFollowUp = shadowStore.moveToFollowUp;
   const getInitialSessionData = shadowStore.getInitialSessionData || (() => shadowStore.initialSessionData || null);
   const getFollowUpSessionData = shadowStore.getFollowUpSessionData || (() => shadowStore.followUpSessionData || null);
@@ -1178,6 +1186,7 @@ export function EnhancedLearningInterface({
     useState<TerminationDecision | null>(null);
   const [showDiagnosisModal, setShowDiagnosisModal] = useState(false);
   const [showConsultationCompleteModal, setShowConsultationCompleteModal] = useState(false);
+  const [showConsultationCompletedModal, setShowConsultationCompletedModal] = useState(false);
   const [sessionStartTime, setSessionStartTime] = useState<Date>(new Date());
   const [currentDuration, setCurrentDuration] = useState<string>("0:00");
   
@@ -1289,6 +1298,30 @@ export function EnhancedLearningInterface({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Only run once on mount
+
+  // Restore SOAP note and prescription from initial session data when in follow-up mode
+  useEffect(() => {
+    if (isHydrated && sessionPhase === 'follow-up' && getInitialSessionData) {
+      const initialData = getInitialSessionData();
+      if (initialData) {
+        // Restore SOAP note if available and not already set
+        if (initialData.soapNote && !soapNote) {
+          setSoapNote(initialData.soapNote);
+          console.log('✅ [FOLLOW-UP RESTORE] Restored SOAP note from initial session data');
+        }
+        // Restore prescription if available and not already set
+        if (initialData.prescription && !prescription) {
+          setPrescription(initialData.prescription);
+          console.log('✅ [FOLLOW-UP RESTORE] Restored prescription from initial session data');
+        }
+        // Restore final reports if available
+        if (initialData.reports && initialData.reports.length > 0 && finalReports.length === 0) {
+          setFinalReports(initialData.reports);
+          console.log('✅ [FOLLOW-UP RESTORE] Restored', initialData.reports.length, 'reports from initial session data');
+        }
+      }
+    }
+  }, [isHydrated, sessionPhase, getInitialSessionData, soapNote, prescription, finalReports.length]);
 
 
   // Restore state when exiting replay mode
@@ -1490,8 +1523,10 @@ export function EnhancedLearningInterface({
             age: session.patientProfile?.age || 'Unknown',
             gender: session.patientProfile?.gender || 'Unknown'
           },
-          reports: mapReportsForPrompt(sessionPhase === 'follow-up' ? (getReportsForPrompt() as Report[]) : []),
-          conversation: getConversationForPrompt()
+          reports: mapReportsForPrompt(getCurrentSessionPhase() === 'follow-up' ? (getReportsForPrompt() as Report[]) : []),
+          conversation: getConversationForPrompt(),
+          mode: getCurrentSessionPhase(), // Always pass mode
+          isFollowUp: getCurrentSessionPhase() === 'follow-up' // Always pass isFollowUp
         }),
         },
         doctorMessage.id,
@@ -1609,11 +1644,12 @@ export function EnhancedLearningInterface({
               gender: session.patientProfile?.gender || 'Unknown'
             },
             // follow-up should include reports; initial should not
-            reports: mapReportsForPrompt(sessionPhase === 'follow-up' ? (getReportsForPrompt() as Report[]) : []),
+            reports: mapReportsForPrompt(getCurrentSessionPhase() === 'follow-up' ? (getReportsForPrompt() as Report[]) : []),
             conversation: getConversationForPrompt(),
-            isFollowUp: sessionPhase === 'follow-up',
-            instruction: sessionPhase === 'follow-up'
-              ? 'This is a follow-up visit. The patient has returned with diagnostic test reports. Discuss relevant findings from these reports while asking the next clinically appropriate question.'
+            mode: getCurrentSessionPhase(), // Always pass mode
+            isFollowUp: getCurrentSessionPhase() === 'follow-up', // Always pass isFollowUp
+            instruction: getCurrentSessionPhase() === 'follow-up'
+              ? 'This is a FOLLOW-UP consultation. The patient has returned WITH their test reports. Your question MUST focus on discussing the REPORT FINDINGS, not general history-taking. Reference specific findings from the reports (e.g., "I see your CT scan showed X...", "Your blood test indicates Y..."). Ask about the patient\'s understanding of results, how symptoms relate to findings, or treatment discussions based on reports. DO NOT repeat questions from the initial consultation.'
               : 'This is the initial consultation. No reports are available yet. Focus on history-taking and examination.'
           }),
         });
@@ -1677,12 +1713,14 @@ export function EnhancedLearningInterface({
           "Generating patient response to doctor question:",
           lastMessage.content.substring(0, 50)
         );
+        // Use merged conversation for follow-up sessions
+        const conversationForContext = getConversationForPrompt();
         const context = {
           caseId: session.caseId,
           disease: session.disease,
           symptoms: medicalCase?.symptoms || [],
           patientProfile: session.patientProfile,
-          conversationHistory: session.conversation.map((msg) => ({
+          conversationHistory: conversationForContext.map((msg) => ({
             role: msg.role as "student" | "patient" | "doctor",
             content: msg.content,
             timestamp: msg.timestamp,
@@ -1719,10 +1757,12 @@ export function EnhancedLearningInterface({
             context: {
               ...context,
               reports: mapReportsForPrompt(getReportsForPrompt() as Report[]),
-              isFollowUp: sessionPhase === 'follow-up',
-              previousDiagnosis: sessionPhase === 'follow-up' ? primaryDiagnosis : undefined
+              isFollowUp: getCurrentSessionPhase() === 'follow-up',
+              previousDiagnosis: getCurrentSessionPhase() === 'follow-up' ? primaryDiagnosis : undefined
             },
-            instruction: sessionPhase === 'follow-up' 
+            mode: getCurrentSessionPhase(), // Always pass mode
+            isFollowUp: getCurrentSessionPhase() === 'follow-up', // Always pass isFollowUp
+            instruction: getCurrentSessionPhase() === 'follow-up' 
               ? "This is a follow-up visit. The patient has returned with test results. Keep responses under 2 sentences, be natural and realistic, and reference the test results if relevant to the doctor's question."
               : "Keep responses under 2 sentences and conversational. Be natural and realistic.",
             patientId: consistentPatientId
@@ -2345,8 +2385,10 @@ export function EnhancedLearningInterface({
           doctorQuestion: conversation.filter(msg => msg.role === 'doctor').slice(-1)[0]?.content || '',
           doctorThought: doctorThoughts.length > 0 ? doctorThoughts[doctorThoughts.length - 1].thought : '',
           patientResponse: conversation.filter(msg => msg.role === 'patient').slice(-1)[0]?.content || '',
-          reports: mapReportsForPrompt(getReportsForPrompt() as Report[]),
-          conversation: getConversationForPrompt()
+          reports: mapReportsForPrompt(getCurrentSessionPhase() === 'follow-up' ? (getReportsForPrompt() as Report[]) : []),
+          conversation: getConversationForPrompt(),
+          mode: getCurrentSessionPhase(), // Always pass mode
+          isFollowUp: getCurrentSessionPhase() === 'follow-up' // Always pass isFollowUp
         }),
       });
       const responseTime = Date.now() - startTime;
@@ -2428,12 +2470,14 @@ export function EnhancedLearningInterface({
       setConversationStatus("doctor-thinking");
       console.log("Generating next doctor question after patient response");
       
+      // Use merged conversation for follow-up sessions
+      const conversationForContext = getConversationForPrompt();
       const context = {
         caseId: session.caseId,
         disease: session.disease,
         symptoms: medicalCase?.symptoms || [],
         patientProfile: session.patientProfile,
-        conversationHistory: updatedConversation,
+        conversationHistory: conversationForContext.length > 0 ? conversationForContext : updatedConversation,
       };
       
       // Generate next doctor question
@@ -2463,10 +2507,11 @@ export function EnhancedLearningInterface({
             age: session.patientProfile?.age || 'Unknown',
             gender: session.patientProfile?.gender || 'Unknown'
           },
-          reports: mapReportsForPrompt(sessionPhase === 'follow-up' ? (getReportsForPrompt() as Report[]) : []),
-          conversation: session.conversation || [],
-          isFollowUp: sessionPhase === 'follow-up', // Flag for follow-up consultation
-          previousDiagnosis: sessionPhase === 'follow-up' ? primaryDiagnosis : undefined
+          reports: mapReportsForPrompt(getCurrentSessionPhase() === 'follow-up' ? (getReportsForPrompt() as Report[]) : []),
+          conversation: getConversationForPrompt(), // Use merged conversation (initial + follow-up)
+          mode: getCurrentSessionPhase(), // Always pass mode
+          isFollowUp: getCurrentSessionPhase() === 'follow-up', // Flag for follow-up consultation
+          previousDiagnosis: getCurrentSessionPhase() === 'follow-up' ? primaryDiagnosis : undefined
         }),
         },
         nextDoctorMessage.id,
@@ -2844,10 +2889,21 @@ export function EnhancedLearningInterface({
       // Step 7: Stream the greeting with text animation
       streamText(greeting, 'doctor', undefined, `follow-up-greeting-${Date.now()}`);
       
-      // Step 8: Reset SOAP/Prescription states for new follow-up documents
-      setSoapNote('');
-      setPrescription('');
-      setFinalReports([]);
+      // Step 8: Restore SOAP/Prescription from initial session data (keep them visible in follow-up)
+      // These should remain available from the initial consultation
+      if (initialData.soapNote) {
+        setSoapNote(initialData.soapNote);
+        console.log('✅ [FOLLOW-UP] Restored SOAP note from initial session');
+      }
+      if (initialData.prescription) {
+        setPrescription(initialData.prescription);
+        console.log('✅ [FOLLOW-UP] Restored prescription from initial session');
+      }
+      // Keep final reports from initial session as well
+      if (initialData.reports && initialData.reports.length > 0) {
+        setFinalReports(initialData.reports);
+        console.log('✅ [FOLLOW-UP] Restored', initialData.reports.length, 'reports from initial session');
+      }
       setExtractedTestNames([]);
       setShowConcludeButton(false);
       
@@ -2984,6 +3040,7 @@ Do NOT ask any more questions. This is a conclusion statement only.`
   // Check if conversation should be terminated
   const checkConversationTermination = async (conversation: ChatMessage[]) => {
     try {
+      const currentPhase = getCurrentSessionPhase();
       const context = {
         caseId: session.caseId,
         disease: session.disease,
@@ -2991,10 +3048,14 @@ Do NOT ask any more questions. This is a conclusion statement only.`
         patientProfile: session.patientProfile,
         conversationHistory: conversation,
         nurseReport: medicalCase?.nurseReport || null,
+        mode: currentPhase,
+        isFollowUp: currentPhase === 'follow-up',
       };
 
       console.log("🔍 Checking conversation termination:", {
         conversationLength: conversation.length,
+        mode: currentPhase,
+        isFollowUp: currentPhase === 'follow-up',
         context: context
       });
 
@@ -3254,7 +3315,7 @@ Do NOT ask any more questions. This is a conclusion statement only.`
         },
         body: JSON.stringify({ 
           context, 
-          conversation: conversationHistory,
+          conversation: getConversationForPrompt(), // Use merged conversation (initial + follow-up)
           currentCase: medicalCase,
           patientInfo: {
             age: medicalCase?.age || "Not specified",
@@ -3265,7 +3326,9 @@ Do NOT ask any more questions. This is a conclusion statement only.`
             instruction:
               "Generate exactly 2 lines of focused clinical reasoning that synthesizes all available patient data (conversation history, patient info, reports). Be concise but comprehensive - think like a senior attending physician making a quick but thorough assessment.",
             medicalReport: medicalReport || null,
-            reports: mapReportsForPrompt(getReportsForPrompt() as Report[]),
+            reports: mapReportsForPrompt(getCurrentSessionPhase() === 'follow-up' ? (getReportsForPrompt() as Report[]) : []),
+            mode: getCurrentSessionPhase(), // Always pass mode
+            isFollowUp: getCurrentSessionPhase() === 'follow-up', // Always pass isFollowUp
             patientId: consistentPatientId
           }),
         }
@@ -3534,8 +3597,9 @@ Do NOT ask any more questions. This is a conclusion statement only.`
             body: JSON.stringify({
               ...requestBody,
               // Ensure follow-up sends reports; initial can omit
-              reports: mapReportsForPrompt(sessionPhase === 'follow-up' ? (getReportsForPrompt() as Report[]) : []),
-              isFollowUp: sessionPhase === 'follow-up'
+              reports: mapReportsForPrompt(getCurrentSessionPhase() === 'follow-up' ? (getReportsForPrompt() as Report[]) : []),
+              mode: getCurrentSessionPhase(), // Always pass mode
+              isFollowUp: getCurrentSessionPhase() === 'follow-up' // Always pass isFollowUp
             }),
           });
 
@@ -4056,14 +4120,46 @@ Do NOT ask any more questions. This is a conclusion statement only.`
               Debug Mode
             </button>
 
-            {/* Generated Reports Indicator */}
+            {/* Reports Button */}
             {getAllReports().length > 0 && (
               <button
-                onClick={() => setShowGeneratedReports(true)}
+                onClick={() => {
+                  setShowGeneratedReports(true);
+                  setIsViewingIndividualReport(false); // Show all reports first
+                  setCurrentReportIndex(-1); // Reset to show list
+                }}
                 className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium bg-green-600 hover:bg-green-700 text-white transition-colors cursor-pointer"
               >
-                <FileText size={14} />
-                Reports: {getAllReports().length}
+                <FlaskConical size={14} />
+                Reports ({getAllReports().length})
+              </button>
+            )}
+
+            {/* SOAP Note Button */}
+            {soapNote && (
+              <button
+                onClick={() => {
+                  setViewingDocumentType('soap');
+                  setShowSOAPModal(true);
+                }}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium bg-purple-600 hover:bg-purple-700 text-white transition-colors cursor-pointer"
+              >
+                <ClipboardList size={14} />
+                SOAP Note
+              </button>
+            )}
+
+            {/* Prescription Button */}
+            {prescription && (
+              <button
+                onClick={() => {
+                  setViewingDocumentType('prescription');
+                  setShowPrescriptionModal(true);
+                }}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium bg-pink-600 hover:bg-pink-700 text-white transition-colors cursor-pointer"
+              >
+                <Pill size={14} />
+                Prescription
               </button>
             )}
 
@@ -5983,6 +6079,20 @@ Do NOT ask any more questions. This is a conclusion statement only.`
                   timestamp: report.timestamp
                 }))}
                 onContinueConversation={handleContinueAfterReports}
+                onReportClick={(reportIndex) => {
+                  // Find the report in finalReports array
+                  const allReports = getAllReports() as Report[];
+                  const clickedReport = allReports[reportIndex];
+                  const finalReportIndex = finalReports.findIndex(r => 
+                    r.type === clickedReport.type && r.timestamp === clickedReport.timestamp
+                  );
+                  
+                  if (finalReportIndex >= 0) {
+                    setCurrentReportIndex(finalReportIndex);
+                    setIsViewingIndividualReport(true);
+                    setShowGeneratedReports(false); // Close the reports modal
+                  }
+                }}
                 isGenerating={isGeneratingMultipleReports}
                 generationProgress={generationProgress}
               />
@@ -6006,6 +6116,35 @@ Do NOT ask any more questions. This is a conclusion statement only.`
             >
               <CheckCircle className="w-6 h-6" />
               Conclude Consultation
+            </Button>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Complete Consultation Button (for follow-up sessions with no tests suggested) */}
+      {getCurrentSessionPhase() === 'follow-up' && 
+       soapNote && 
+       prescription && 
+       extractedTestNames.length === 0 && 
+       finalReports.length === 0 && 
+       !showConsultationCompletedModal && 
+       !showSOAPModal && 
+       !showPrescriptionModal && (
+        <div className="fixed bottom-6 right-6 z-50">
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.4, type: "spring" }}
+          >
+            <Button
+              onClick={() => {
+                console.log('✅ [COMPLETE CONSULTATION] Opening consultation completed modal');
+                setShowConsultationCompletedModal(true);
+              }}
+              className="bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white font-semibold px-8 py-6 rounded-xl shadow-2xl hover:shadow-green-500/50 transition-all duration-300 flex items-center gap-3 text-lg"
+            >
+              <CheckCircle className="w-6 h-6" />
+              Complete Consultation
             </Button>
           </motion.div>
         </div>
@@ -6151,25 +6290,39 @@ Do NOT ask any more questions. This is a conclusion statement only.`
                 >
                   Close
                 </Button>
-                {/* Only show Generate Reports button if reports haven't been generated yet */}
-                {finalReports.length === 0 && (
+                {/* In follow-up session: if no tests suggested, show Complete Consultation button */}
+                {finalReports.length === 0 && getCurrentSessionPhase() === 'follow-up' && extractedTestNames.length === 0 ? (
                   <Button
-                    onClick={handleGenerateReports}
-                    disabled={isGeneratingFinalReports}
+                    onClick={() => {
+                      setShowSOAPModal(false);
+                      setShowConsultationCompletedModal(true);
+                    }}
                     className="bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white px-8 flex items-center gap-2"
                   >
-                    {isGeneratingFinalReports ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        Generating Reports...
-                      </>
-                    ) : (
-                      <>
-                        <FlaskConical className="w-4 h-4" />
-                        Generate Reports & Continue
-                      </>
-                    )}
+                    <CheckCircle className="w-4 h-4" />
+                    Complete Consultation
                   </Button>
+                ) : (
+                  /* Only show Generate Reports button if reports haven't been generated yet and tests are suggested */
+                  finalReports.length === 0 && extractedTestNames.length > 0 && (
+                    <Button
+                      onClick={handleGenerateReports}
+                      disabled={isGeneratingFinalReports}
+                      className="bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white px-8 flex items-center gap-2"
+                    >
+                      {isGeneratingFinalReports ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          Generating Reports...
+                        </>
+                      ) : (
+                        <>
+                          <FlaskConical className="w-4 h-4" />
+                          Generate Reports & Continue
+                        </>
+                      )}
+                    </Button>
+                  )
                 )}
               </div>
             </div>
@@ -6443,20 +6596,141 @@ Do NOT ask any more questions. This is a conclusion statement only.`
                 Study Case More
               </Button>
               
-              <Button
-                onClick={handleMoveToFollowUpSession}
-                disabled={sessionPhase === 'follow-up'} // Disable if already in follow-up
-                className="w-full bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white h-12 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <ChevronRight className="w-5 h-5" />
-                {sessionPhase === 'follow-up' ? 'In Follow-Up Session' : 'Move to Follow-Up Session'}
-              </Button>
+              {sessionPhase === 'follow-up' ? (
+                <Button
+                  onClick={() => {
+                    console.log('🏠 [DASHBOARD] Navigating to dashboard');
+                    window.location.href = '/dashboard';
+                  }}
+                  className="w-full bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white h-12 flex items-center justify-center gap-2"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                  Dashboard
+                </Button>
+              ) : (
+                <Button
+                  onClick={handleMoveToFollowUpSession}
+                  className="w-full bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white h-12 flex items-center justify-center gap-2"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                  Move to Follow-Up Session
+                </Button>
+              )}
             </div>
           </motion.div>
         </div>
       )}
 
       {/* Initial Session Modal removed - using integrated view */}
+
+      {/* Consultation Completed Modal (for follow-up sessions with no tests) */}
+      {showConsultationCompletedModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 p-4">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-2xl w-full p-8 relative"
+          >
+            {/* Close Button */}
+            <button
+              onClick={() => {
+                console.log("❌ [MODAL] Closing consultation completed modal");
+                setShowConsultationCompletedModal(false);
+              }}
+              className="absolute top-4 right-4 w-10 h-10 bg-gray-200 dark:bg-slate-700 hover:bg-gray-300 dark:hover:bg-slate-600 rounded-full flex items-center justify-center transition-colors z-10"
+            >
+              <X className="w-5 h-5 text-gray-700 dark:text-gray-300" />
+            </button>
+
+            <div className="text-center mb-8">
+              <div className="w-20 h-20 bg-gradient-to-r from-green-500 to-emerald-500 rounded-full flex items-center justify-center mx-auto mb-4">
+                <CheckCircle className="w-12 h-12 text-white" />
+              </div>
+              <h2 className="text-2xl font-bold mb-2">Consultation Completed!</h2>
+              <p className="text-gray-600 dark:text-gray-400">
+                The follow-up consultation has been completed successfully. All clinical documentation has been reviewed and no additional tests are required at this time.
+              </p>
+            </div>
+
+            {/* Clinical Documentation Section */}
+            <div className="mb-6">
+              <h3 className="font-semibold text-lg mb-3 flex items-center gap-2">
+                <ClipboardList className="w-5 h-5 text-purple-600" />
+                Clinical Documentation
+              </h3>
+              <div className="grid grid-cols-2 gap-3">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setViewingDocumentType('soap');
+                    setShowConsultationCompletedModal(false);
+                    setShowSOAPModal(true);
+                  }}
+                  className="flex items-center gap-2 justify-start h-auto py-4"
+                >
+                  <ClipboardList className="w-5 h-5 text-purple-600" />
+                  <div className="text-left">
+                    <div className="font-semibold">SOAP Note</div>
+                    <div className="text-xs text-gray-500">View clinical note</div>
+                  </div>
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setViewingDocumentType('prescription');
+                    setShowConsultationCompletedModal(false);
+                    setShowPrescriptionModal(true);
+                  }}
+                  className="flex items-center gap-2 justify-start h-auto py-4"
+                >
+                  <Pill className="w-5 h-5 text-pink-600" />
+                  <div className="text-left">
+                    <div className="font-semibold">Prescription</div>
+                    <div className="text-xs text-gray-500">View medications</div>
+                  </div>
+                </Button>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="space-y-3">
+              <Button
+                onClick={() => {
+                  console.log("📚 [STUDY CASE] Study Case More clicked - closing modal");
+                  
+                  // Exit replay mode if active (to return to normal learning interface)
+                  if (isReplayMode) {
+                    console.log("📚 [STUDY CASE] Exiting replay mode");
+                    exitReplayMode();
+                  }
+                  
+                  // Close the consultation completed modal
+                  setShowConsultationCompletedModal(false);
+                  
+                  console.log("📚 [STUDY CASE] Modal closed - remaining in learning interface");
+                }}
+                className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white h-12 flex items-center justify-center gap-2"
+              >
+                <Brain className="w-5 h-5" />
+                Study Case More
+              </Button>
+              
+              {sessionPhase === 'follow-up' && (
+                <Button
+                  onClick={() => {
+                    console.log('🏠 [DASHBOARD] Navigating to dashboard from consultation completed modal');
+                    window.location.href = '/dashboard';
+                  }}
+                  className="w-full bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white h-12 flex items-center justify-center gap-2"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                  Dashboard
+                </Button>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      )}
 
       {/* Floating Ask Doctor Button */}
       <button

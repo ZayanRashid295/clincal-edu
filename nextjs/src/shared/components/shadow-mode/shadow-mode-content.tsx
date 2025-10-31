@@ -470,13 +470,23 @@ export default function ShadowModeContent({
       try {
         console.log("🔐 User is authenticated, loading cases from API...");
         const cases = await learningService.getAllCases();
-        setAllCases(cases);
-        casesLoadedRef.current = true;
+        // Only set cases if we got a non-empty array
+        if (Array.isArray(cases) && cases.length > 0) {
+          setAllCases(cases);
+          casesLoadedRef.current = true;
+        } else {
+          // Empty response, fall back to sample cases
+          console.log("📋 API returned empty cases, using sample cases");
+          setAllCases(sampleCases);
+        }
       } catch (err) {
         console.warn("⚠️ Failed to load cases from API, falling back to sample cases:", err);
-        // Fallback to sample cases if API fails
+        // Fallback to sample cases if API fails - don't set error since we have sample cases
         setAllCases(sampleCases);
-        setCasesError("Using sample cases (API unavailable)");
+        // Only set error if sample cases also fail (shouldn't happen)
+        if (!sampleCases || sampleCases.length === 0) {
+          setCasesError("Failed to load cases. Please try again.");
+        }
       } finally {
         setCasesLoading(false);
       }

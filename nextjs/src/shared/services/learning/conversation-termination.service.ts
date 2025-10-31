@@ -22,7 +22,9 @@ export class ConversationTerminationService {
           symptoms: context.symptoms,
           patientProfile: context.patientProfile,
           conversationHistory: context.conversationHistory,
-          nurseReport: context.nurseReport
+          nurseReport: context.nurseReport,
+          mode: context.mode,
+          isFollowUp: context.isFollowUp
         }),
       });
 
