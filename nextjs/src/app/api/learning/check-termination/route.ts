@@ -29,14 +29,39 @@ export async function POST(request: NextRequest) {
       ?.map((msg: any) => `${msg.role}: ${msg.content}`)
       .join('\n') || 'No conversation history';
 
+    // Count exchanges for follow-up sessions
+    const conversationArray = Array.isArray(conversationHistory) ? conversationHistory : [];
+    const doctorMessages = conversationArray.filter((msg: any) => msg.role === 'doctor').length;
+    const patientMessages = conversationArray.filter((msg: any) => msg.role === 'patient').length;
+    const exchanges = Math.min(doctorMessages, patientMessages);
+    const totalMessages = conversationArray.length;
+
+    // Enforce minimum exchanges for follow-up sessions before allowing termination
+    if (isFollowUpSession && (totalMessages < 6 || exchanges < 3)) {
+      console.log(`⏸️ [TERMINATION API] Follow-up session too short: ${totalMessages} messages, ${exchanges} exchanges. Minimum 6 messages (3 exchanges) required.`);
+      return NextResponse.json({
+        success: true,
+        shouldTerminate: false,
+        diagnosticClarity: "insufficient",
+        reasoning: `Follow-up session needs more exchanges (currently ${exchanges} exchanges, ${totalMessages} messages). Minimum 3 exchanges (6 messages) required for proper discussion of test results and patient concerns.`,
+        confidence: 0.3
+      });
+    }
+
     const followUpContext = isFollowUpSession ? `
 FOLLOW-UP SESSION CONTEXT:
 - This is a FOLLOW-UP consultation AFTER test results have been reviewed
 - The initial consultation has already been completed
 - The doctor should discuss test results, treatment options, and patient concerns
 - DO NOT require comprehensive history-taking again - that was done in the initial session
-- Follow-up sessions are typically SHORTER (3-6 exchanges) and focus on discussing results/treatment
-- Terminate when the doctor has adequately discussed the test findings and addressed patient concerns
+- Follow-up sessions typically require 3-6 exchanges (6-12 messages) to properly discuss results
+- Current session: ${exchanges} exchanges, ${totalMessages} messages
+- Terminate ONLY when ALL of the following are met:
+  1. At least 3 exchanges have occurred (doctor has asked questions, patient has responded)
+  2. Test results have been adequately discussed with specific findings referenced
+  3. Patient concerns about the findings have been addressed
+  4. Treatment options or next steps have been discussed
+  5. The patient's questions have been answered
 ` : '';
 
     const systemPrompt = `You are an experienced clinical supervisor evaluating whether a doctor has gathered enough information to make a confident diagnosis.
@@ -55,19 +80,28 @@ ${nurseReport ? JSON.stringify(nurseReport) : 'Not available'}
 
 ${isFollowUpSession ? `
 FOLLOW-UP SESSION EVALUATION CRITERIA:
-1. Has the doctor discussed the test results with the patient?
-2. Has the doctor addressed the patient's concerns about the findings?
-3. Has the doctor discussed treatment options or next steps?
-4. Has the doctor answered the patient's questions about their condition?
-5. Is the patient comfortable with the plan moving forward?
+Current session status: ${exchanges} exchanges completed, ${totalMessages} total messages
 
-Follow-up sessions should be TERMINATED when:
-- Test results have been adequately discussed (typically 3-6 exchanges)
-- Patient concerns have been addressed
-- Treatment plan or next steps have been discussed
-- The conversation feels complete and the patient understands their situation
+IMPORTANT: Do NOT terminate if fewer than 3 exchanges have occurred (fewer than 6 messages total).
 
-Use LOWER confidence thresholds for follow-up sessions (0.6-0.7 is sufficient vs 0.8+ for initial).
+For termination, ALL of the following must be TRUE:
+1. At least 3 doctor-patient exchanges have occurred (minimum 6 messages)
+2. The doctor has discussed the test results with SPECIFIC findings referenced (e.g., "I see your CT scan showed X...", "Your blood test indicates Y...")
+3. The doctor has addressed the patient's concerns about the findings
+4. The doctor has discussed treatment options or next steps based on the results
+5. The doctor has answered the patient's questions about their condition
+6. The patient appears to understand their situation and the plan moving forward
+
+Follow-up sessions should be TERMINATED ONLY when:
+- Minimum 3 exchanges (6 messages) have occurred AND
+- Test results have been adequately discussed with specific findings AND
+- Patient concerns have been addressed AND
+- Treatment plan or next steps have been discussed AND
+- The conversation feels complete and comprehensive
+
+Do NOT terminate prematurely. Follow-up consultations require substantive discussion of test results, not just a greeting and one response.
+
+Use confidence threshold of 0.95 for follow-up sessions (higher than initial consultations).
 ` : `
 INITIAL CONSULTATION EVALUATION CRITERIA:
 1. Has the doctor obtained a comprehensive history of presenting illness?
@@ -89,10 +123,13 @@ Respond with a JSON object in this EXACT format:
 
 Guidelines:
 ${isFollowUpSession ? `
-- For FOLLOW-UP sessions: Set shouldTerminate to true when test results have been discussed and patient concerns addressed (typically 3-6 exchanges)
-- Use confidence threshold of 0.6-0.7 for follow-up sessions (lower than initial consultations)
-- diagnosticClarity should be "sufficient" if results have been discussed and patient questions answered
-- Follow-up sessions are SHORTER by nature - don't require extensive conversation
+- For FOLLOW-UP sessions: 
+  * REQUIRED: Minimum 3 exchanges (6 messages) must have occurred before considering termination
+  * Set shouldTerminate to true ONLY when ALL criteria are met: minimum exchanges completed, test results discussed with specific findings, patient concerns addressed, treatment discussed, and patient questions answered
+  * Use confidence threshold of 0.95 for follow-up sessions (higher than initial consultations)
+  * diagnosticClarity should be "sufficient" if ALL requirements are met (results discussed, concerns addressed, treatment discussed, questions answered)
+  * DO NOT terminate after just a greeting and one patient response - follow-up requires substantive discussion
+  * Current session: ${exchanges} exchanges, ${totalMessages} messages - ensure minimum requirements are met
 ` : `
 - Set shouldTerminate to true ONLY when the doctor has gathered comprehensive information
 - diagnosticClarity should be "complete" if diagnosis can be made with high confidence
@@ -119,11 +156,24 @@ ${isFollowUpSession ? `
       
       // Adjust confidence threshold for follow-up sessions
       if (isFollowUpSession) {
-        // For follow-up, be more lenient - lower threshold
-        // If confidence is >= 0.6 and diagnosticClarity is sufficient, allow termination
-        if (decision.confidence >= 0.6 && decision.diagnosticClarity === 'sufficient') {
+        // For follow-up, require:
+        // 1. Minimum 3 exchanges (already checked above, but double-check)
+        // 2. Confidence >= 0.95
+        // 3. Diagnostic clarity is sufficient
+        if (exchanges >= 3 && totalMessages >= 6 && decision.confidence >= 0.95 && decision.diagnosticClarity === 'sufficient') {
           decision.shouldTerminate = true;
-          console.log('✅ [TERMINATION API] Adjusted for follow-up session - allowing termination with lower threshold');
+          console.log(`✅ [TERMINATION API] Follow-up session meets requirements: ${exchanges} exchanges, ${totalMessages} messages, confidence ${decision.confidence}`);
+        } else {
+          // Even if AI says terminate, enforce minimum requirements
+          if (exchanges < 3 || totalMessages < 6) {
+            decision.shouldTerminate = false;
+            decision.reasoning = `Follow-up session needs more exchanges. Currently ${exchanges} exchanges (${totalMessages} messages). Minimum 3 exchanges (6 messages) required.`;
+            decision.confidence = 0.3;
+            console.log(`⏸️ [TERMINATION API] Overriding termination decision - minimum exchanges not met: ${exchanges} exchanges, ${totalMessages} messages`);
+          } else if (decision.confidence < 0.95 || decision.diagnosticClarity !== 'sufficient') {
+            decision.shouldTerminate = false;
+            console.log(`⏸️ [TERMINATION API] Follow-up session doesn't meet confidence/clarity threshold: confidence ${decision.confidence}, clarity ${decision.diagnosticClarity}`);
+          }
         }
       } else {
         // For initial sessions, require higher confidence (0.75+)

@@ -222,6 +222,14 @@ export function EnhancedLearningInterface({
   }, [showSmartReportPopup]);
 
   // Generate replay states from conversation history
+  // Helper function to get current active mode
+  const getCurrentMode = (): string => {
+    if (studentQuestionMode) return 'student';
+    if (debugMode) return 'debug';
+    // Add other mode checks here as needed
+    return 'normal';
+  };
+
   const generateReplayStatesFromConversation = async () => {
     try {
       // Clear existing replay states and start fresh
@@ -236,8 +244,10 @@ export function EnhancedLearningInterface({
       
       const conversation = session.conversation || [];
       const allReports = getAllReports();
+      const currentMode = getCurrentMode();
       
       console.log("🔍 [REPLAY DEBUG] Starting replay generation with", conversation.length, "messages and", allReports.length, "reports");
+      console.log("🔍 [REPLAY DEBUG] Current mode:", currentMode);
       console.log("🔍 [REPLAY DEBUG] All reports:", (allReports as Report[]).map((r: Report) => ({ type: r.type, timestamp: r.timestamp })));
       
       let stateNumber = 1;
@@ -250,15 +260,22 @@ export function EnhancedLearningInterface({
           // Calculate the current question index (doctor questions are at even indices: 0, 2, 4, etc.)
           const currentQuestionIndex = Math.floor(i / 2);
           
+          // Find intervention for this doctor question if any
+          const intervention = supervisorInterventions.find(
+            (int) => int.question === message.content && int.role === 'doctor'
+          );
+          
           // State: Doctor Question + Thought + Differential Diagnosis (all together)
           const doctorTurnState = {
             id: `state-${stateNumber}-${Date.now()}`,
             stateNumber,
             timestamp: message.timestamp || new Date().toISOString(),
             type: 'doctor-turn' as const,
+            mode: currentMode,
             doctorQuestion: message.content,
             doctorThought: doctorThoughts[currentQuestionIndex]?.thought || "Clinical reasoning completed",
             doctorDifferentialDiagnosis: differentialDiagnosis,
+            intervention: intervention || undefined,
             reports: [],
             canGoBack: stateNumber > 1,
             canGoForward: true
@@ -278,6 +295,7 @@ export function EnhancedLearningInterface({
               stateNumber,
               timestamp: new Date().toISOString(),
               type: 'reports-generated' as const,
+              mode: currentMode,
               reports: reportsForThisQuestion,
               canGoBack: stateNumber > 1,
               canGoForward: true
@@ -294,6 +312,7 @@ export function EnhancedLearningInterface({
             stateNumber,
             timestamp: message.timestamp || new Date().toISOString(),
             type: 'patient-turn' as const,
+            mode: currentMode,
             patientResponse: message.content,
             postResponseDifferentialDiagnosis: differentialDiagnosis,
             reports: [],
@@ -315,6 +334,7 @@ export function EnhancedLearningInterface({
           stateNumber,
           timestamp: new Date().toISOString(),
           type: 'soap-note' as const,
+          mode: currentMode,
           soapNote: soapNote,
           reports: [],
           canGoBack: stateNumber > 1,
@@ -332,6 +352,7 @@ export function EnhancedLearningInterface({
           stateNumber,
           timestamp: new Date().toISOString(),
           type: 'prescription' as const,
+          mode: currentMode,
           prescription: prescription,
           reports: [],
           canGoBack: stateNumber > 1,
@@ -350,6 +371,7 @@ export function EnhancedLearningInterface({
             stateNumber,
             timestamp: report.timestamp || new Date().toISOString(),
             type: 'report' as const,
+            mode: currentMode,
             reportType: report.type,
             reportContent: report.fullReport || report.summary,
             reports: [report],
@@ -390,7 +412,7 @@ export function EnhancedLearningInterface({
       }
       
       // Start replay mode in the shadow mode interface
-      startReplayMode();
+      startReplayMode(getCurrentMode());
       
       // Trigger navigation to replay mode by dispatching a custom event
       // The shadow mode interface will listen for this and render the replay interface
@@ -710,6 +732,8 @@ export function EnhancedLearningInterface({
     const initialData = getInitialSessionData();
     if (!initialData || !initialData.conversation || initialData.conversation.length === 0) return;
     
+    const currentMode = getCurrentMode();
+    
     // Reset replay and seed states from the initial session data
     const { replayStates: _old, ...rest } = useShadowModeStore.getState() as any;
     useShadowModeStore.setState({
@@ -717,21 +741,29 @@ export function EnhancedLearningInterface({
       isReplayMode: true,
       replayMode: true,
       currentReplayStep: 0,
-      replayStates: []
+      replayStates: [],
+      currentReplayMode: currentMode
     });
     
     let stateNumber = 1;
     for (let i = 0; i < initialData.conversation.length; i++) {
       const m = initialData.conversation[i] as any;
       if (m.role === 'doctor') {
+        // Find intervention for this doctor question if any
+        const intervention = supervisorInterventions.find(
+          (int) => int.question === m.content && int.role === 'doctor'
+        );
+        
         addReplayState({
           id: `state-${stateNumber}-${Date.now()}`,
           stateNumber,
           timestamp: m.timestamp || new Date().toISOString(),
           type: 'doctor-turn',
+          mode: currentMode,
           doctorQuestion: m.content,
           doctorThought: (initialData.doctorThoughts?.[Math.floor(i/2)]?.thought) || '',
           doctorDifferentialDiagnosis: initialData.differentialDiagnosis || [],
+          intervention: intervention || undefined,
           reports: [],
           canGoBack: stateNumber > 1,
           canGoForward: true
@@ -743,6 +775,7 @@ export function EnhancedLearningInterface({
           stateNumber,
           timestamp: m.timestamp || new Date().toISOString(),
           type: 'patient-turn',
+          mode: currentMode,
           patientResponse: m.content,
           postResponseDifferentialDiagnosis: initialData.differentialDiagnosis || [],
           reports: [],
@@ -760,7 +793,7 @@ export function EnhancedLearningInterface({
     }
     
     // trigger UI
-    startReplayMode();
+    startReplayMode(getCurrentMode());
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('showReplayMode'));
     }
@@ -2239,23 +2272,24 @@ export function EnhancedLearningInterface({
   };
 
 
-  // Smart auto-scroll function - only scrolls if user is at or near the bottom
+  // Smart auto-scroll function - scrolls to bottom to show latest message
   const smartAutoScroll = () => {
     if (!scrollAreaRef.current) return;
     
     const scrollContainer = scrollAreaRef.current;
-    const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
     
-    // Check if user is at the bottom (within 50px threshold)
-    const isAtBottom = scrollHeight - scrollTop - clientHeight < 50;
-    
-    // Auto-scroll to bottom
+    // Force scroll to bottom after a short delay to ensure DOM is updated
     setTimeout(() => {
       scrollContainer.scrollTo({
         top: scrollContainer.scrollHeight,
         behavior: "smooth",
       });
     }, 100);
+    
+    // Also force scroll immediately (fallback for instant updates)
+    requestAnimationFrame(() => {
+      scrollContainer.scrollTop = scrollContainer.scrollHeight;
+    });
   };
 
 
@@ -2647,6 +2681,7 @@ export function EnhancedLearningInterface({
       
       setSoapNote(generatedSOAP);
       setIsGeneratingSOAP(false);
+      setViewingDocumentType(null); // Clear viewing type when opening initially
       setShowSOAPModal(true);
       
       console.log('🎯 [SOAP MODAL] showSOAPModal set to TRUE, soapNote set');
@@ -2691,6 +2726,7 @@ export function EnhancedLearningInterface({
       setExtractedTestNames(testNames); // Store for later when "Generate Reports" is clicked
 
       // Show the combined SOAP + Prescription modal
+      setViewingDocumentType(null); // Clear viewing type when opening initially
       setShowSOAPModal(true);
 
       console.log('✅ [CONCLUDE] SOAP and Prescription generated successfully. Both now displayed in modal.');
@@ -3041,6 +3077,26 @@ Do NOT ask any more questions. This is a conclusion statement only.`
   const checkConversationTermination = async (conversation: ChatMessage[]) => {
     try {
       const currentPhase = getCurrentSessionPhase();
+      const isFollowUpSession = currentPhase === 'follow-up';
+      
+      // Count doctor-patient exchanges (each exchange = doctor question + patient response)
+      const doctorMessages = conversation.filter(msg => msg.role === 'doctor').length;
+      const patientMessages = conversation.filter(msg => msg.role === 'patient').length;
+      const exchanges = Math.min(doctorMessages, patientMessages); // Actual exchanges completed
+      
+      // For follow-up sessions, require minimum 3 exchanges (6 messages) before checking termination
+      // This ensures proper discussion of test results, patient concerns, and treatment options
+      if (isFollowUpSession && conversation.length < 6) {
+        console.log(`⏸️ [TERMINATION CHECK] Follow-up session too short (${conversation.length} messages, ${exchanges} exchanges). Minimum 6 messages (3 exchanges) required before termination check.`);
+        return false;
+      }
+      
+      // For follow-up sessions, also check that we have at least 3 doctor-patient exchanges
+      if (isFollowUpSession && exchanges < 3) {
+        console.log(`⏸️ [TERMINATION CHECK] Follow-up session needs more exchanges (${exchanges} exchanges). Minimum 3 exchanges required.`);
+        return false;
+      }
+      
       const context = {
         caseId: session.caseId,
         disease: session.disease,
@@ -3049,13 +3105,16 @@ Do NOT ask any more questions. This is a conclusion statement only.`
         conversationHistory: conversation,
         nurseReport: medicalCase?.nurseReport || null,
         mode: currentPhase,
-        isFollowUp: currentPhase === 'follow-up',
+        isFollowUp: isFollowUpSession,
       };
 
       console.log("🔍 Checking conversation termination:", {
         conversationLength: conversation.length,
+        exchanges: exchanges,
+        doctorMessages: doctorMessages,
+        patientMessages: patientMessages,
         mode: currentPhase,
-        isFollowUp: currentPhase === 'follow-up',
+        isFollowUp: isFollowUpSession,
         context: context
       });
 
@@ -3837,9 +3896,14 @@ Do NOT ask any more questions. This is a conclusion statement only.`
     });
     setMessages(conversationMessages);
     
-    // Smart auto-scroll when new messages are added
+    // Smart auto-scroll when new messages are added - use multiple timeouts to ensure scroll happens
     if (conversationMessages.length > 0) {
-      setTimeout(() => smartAutoScroll(), 200);
+      // Immediate scroll attempt
+      setTimeout(() => smartAutoScroll(), 100);
+      // Second attempt after DOM fully updates
+      setTimeout(() => smartAutoScroll(), 300);
+      // Third attempt for longer content like interventions
+      setTimeout(() => smartAutoScroll(), 500);
     }
   }, [session.conversation]);
 
@@ -3849,6 +3913,23 @@ Do NOT ask any more questions. This is a conclusion statement only.`
       processNextInQueue();
     }
   }, [isAudioPaused]);
+
+  // Scroll when supervisor interventions are added (they can be long)
+  useEffect(() => {
+    if (supervisorInterventions.length > 0) {
+      setTimeout(() => smartAutoScroll(), 200);
+      setTimeout(() => smartAutoScroll(), 500);
+      setTimeout(() => smartAutoScroll(), 800);
+    }
+  }, [supervisorInterventions.length]);
+
+  // Scroll when streaming message completes
+  useEffect(() => {
+    if (streamingMessage?.isComplete) {
+      setTimeout(() => smartAutoScroll(), 200);
+      setTimeout(() => smartAutoScroll(), 500);
+    }
+  }, [streamingMessage?.isComplete]);
 
   // Fallback: Ensure speech happens for complete messages if streaming speech fails
   useEffect(() => {
@@ -4509,9 +4590,7 @@ Do NOT ask any more questions. This is a conclusion statement only.`
                       Replay
                     </Button>
                   )}
-                  <div className="text-xs text-gray-500">
-                    {session.conversation.length + getAllReports().length} states
-                  </div>
+                  
                 </div>
               ) : isPlaybackMode ? (
                 <div className="flex items-center gap-2">
@@ -4652,7 +4731,7 @@ Do NOT ask any more questions. This is a conclusion statement only.`
             </div>
             <div 
               ref={scrollAreaRef}
-              className="h-[calc(70vh-120px)] overflow-y-auto px-6 py-4 space-y-3 scroll-smooth conversation-scroll"
+              className="h-[calc(70vh-120px)] overflow-y-auto px-6 py-4 pb-8 space-y-3 scroll-smooth conversation-scroll"
             >
               {(() => {
                 const initialData = getInitialSessionData();
@@ -6218,63 +6297,78 @@ Do NOT ask any more questions. This is a conclusion statement only.`
       </AnimatePresence>
 
       {/* SOAP Note Modal */}
-      {showSOAPModal && soapNote && prescription && (
+      {showSOAPModal && soapNote && (
         <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[70] p-4">
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-6xl w-full max-h-[90vh] overflow-hidden"
+            className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden"
           >
             <div className="bg-gradient-to-r from-purple-600 to-indigo-600 p-6 text-white">
               <div className="flex items-center gap-3">
                 <ClipboardList className="w-8 h-8" />
                 <div>
-                  <h2 className="text-2xl font-bold">Clinical Documentation</h2>
-                  <p className="text-purple-100 text-sm">SOAP Note & Prescription</p>
+                  <h2 className="text-2xl font-bold">
+                    {viewingDocumentType === 'soap' ? 'SOAP Note' : 'Clinical Documentation'}
+                  </h2>
+                  <p className="text-purple-100 text-sm">
+                    {viewingDocumentType === 'soap' ? 'Clinical Documentation' : 'SOAP Note & Prescription'}
+                  </p>
                 </div>
               </div>
             </div>
             
-            <Tabs defaultValue="soap" className="w-full">
-              <TabsList className="w-full grid grid-cols-2 rounded-none border-b">
-                <TabsTrigger value="soap" className="gap-2">
-                  <ClipboardList className="w-4 h-4" />
-                  SOAP Note
-                </TabsTrigger>
-                <TabsTrigger value="prescription" className="gap-2">
-                  <Pill className="w-4 h-4" />
-                  Prescription
-                </TabsTrigger>
-              </TabsList>
-              
-              <TabsContent value="soap" className="m-0">
-                <ScrollArea className="max-h-[calc(90vh-240px)] p-6">
-                  <div className="prose prose-sm max-w-none dark:prose-invert">
-                    <ReactMarkdown>{soapNote}</ReactMarkdown>
-                  </div>
-                  
-                </ScrollArea>
-              </TabsContent>
-              
-              <TabsContent value="prescription" className="m-0">
-                <ScrollArea className="max-h-[calc(90vh-240px)] p-6">
-                  <div className="prose prose-sm max-w-none dark:prose-invert">
-                    <ReactMarkdown>{prescription}</ReactMarkdown>
-                  </div>
-                  
-                </ScrollArea>
-              </TabsContent>
-            </Tabs>
+            {/* Show tabs only when both SOAP Note and Prescription are available and not viewing from completion */}
+            {prescription && viewingDocumentType !== 'soap' ? (
+              <Tabs defaultValue="soap" className="w-full">
+                <TabsList className="w-full grid grid-cols-2 rounded-none border-b">
+                  <TabsTrigger value="soap" className="gap-2">
+                    <ClipboardList className="w-4 h-4" />
+                    SOAP Note
+                  </TabsTrigger>
+                  <TabsTrigger value="prescription" className="gap-2">
+                    <Pill className="w-4 h-4" />
+                    Prescription
+                  </TabsTrigger>
+                </TabsList>
+                
+                <TabsContent value="soap" className="m-0">
+                  <ScrollArea className="max-h-[calc(90vh-200px)] p-6">
+                    <div className="prose prose-sm max-w-none dark:prose-invert">
+                      <ReactMarkdown>{soapNote}</ReactMarkdown>
+                    </div>
+                  </ScrollArea>
+                </TabsContent>
+                
+                <TabsContent value="prescription" className="m-0">
+                  <ScrollArea className="max-h-[calc(90vh-200px)] p-6">
+                    <div className="prose prose-sm max-w-none dark:prose-invert">
+                      <ReactMarkdown>{prescription}</ReactMarkdown>
+                    </div>
+                  </ScrollArea>
+                </TabsContent>
+              </Tabs>
+            ) : (
+              /* Show only SOAP Note content when opened later */
+              <ScrollArea className="max-h-[calc(90vh-200px)] p-6">
+                <div className="prose prose-sm max-w-none dark:prose-invert">
+                  <ReactMarkdown>{soapNote}</ReactMarkdown>
+                </div>
+              </ScrollArea>
+            )}
             
             <div className="border-t border-gray-200 dark:border-slate-700 p-4 flex justify-between items-center">
-              <div className="text-sm text-gray-600 dark:text-gray-400">
-                {extractedTestNames.length > 0 ? (
-                  <span>📋 {extractedTestNames.length} diagnostic test(s) identified in plan</span>
-                ) : (
-                  <span>No diagnostic tests in plan</span>
-                )}
-              </div>
-              <div className="flex gap-3">
+              {/* Only show test count when not viewing from completion */}
+              {viewingDocumentType !== 'soap' && (
+                <div className="text-sm text-gray-600 dark:text-gray-400">
+                  {extractedTestNames.length > 0 ? (
+                    <span>📋 {extractedTestNames.length} diagnostic test(s) identified in plan</span>
+                  ) : (
+                    <span>No diagnostic tests in plan</span>
+                  )}
+                </div>
+              )}
+              <div className={`flex gap-3 ${viewingDocumentType === 'soap' ? 'ml-auto' : ''}`}>
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -6290,8 +6384,28 @@ Do NOT ask any more questions. This is a conclusion statement only.`
                 >
                   Close
                 </Button>
-                {/* In follow-up session: if no tests suggested, show Complete Consultation button */}
-                {finalReports.length === 0 && getCurrentSessionPhase() === 'follow-up' && extractedTestNames.length === 0 ? (
+                {/* Show Generate Reports button if tests are suggested and reports haven't been generated yet (only on initial view) */}
+                {viewingDocumentType !== 'soap' && finalReports.length === 0 && extractedTestNames.length > 0 && (
+                  <Button
+                    onClick={handleGenerateReports}
+                    disabled={isGeneratingFinalReports}
+                    className="bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white px-8 flex items-center gap-2"
+                  >
+                    {isGeneratingFinalReports ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Generating Reports...
+                      </>
+                    ) : (
+                      <>
+                        <FlaskConical className="w-4 h-4" />
+                        Generate Reports & Continue
+                      </>
+                    )}
+                  </Button>
+                )}
+                {/* Show Complete Consultation button if NO tests suggested (in follow-up session, only on initial view) */}
+                {viewingDocumentType !== 'soap' && finalReports.length === 0 && extractedTestNames.length === 0 && getCurrentSessionPhase() === 'follow-up' && (
                   <Button
                     onClick={() => {
                       setShowSOAPModal(false);
@@ -6302,27 +6416,6 @@ Do NOT ask any more questions. This is a conclusion statement only.`
                     <CheckCircle className="w-4 h-4" />
                     Complete Consultation
                   </Button>
-                ) : (
-                  /* Only show Generate Reports button if reports haven't been generated yet and tests are suggested */
-                  finalReports.length === 0 && extractedTestNames.length > 0 && (
-                    <Button
-                      onClick={handleGenerateReports}
-                      disabled={isGeneratingFinalReports}
-                      className="bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white px-8 flex items-center gap-2"
-                    >
-                      {isGeneratingFinalReports ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          Generating Reports...
-                        </>
-                      ) : (
-                        <>
-                          <FlaskConical className="w-4 h-4" />
-                          Generate Reports & Continue
-                        </>
-                      )}
-                    </Button>
-                  )
                 )}
               </div>
             </div>

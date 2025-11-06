@@ -43,12 +43,13 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
     prevReplayState,
     getCurrentReplayState,
     getCurrentStateReports,
+    getFilteredReplayStates,
     exitReplayMode,
     sessionPhase,
     getInitialSessionData,
     getFollowUpSessionData
   } = useShadowModeStore();
-
+  
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [autoPlaySpeed, setAutoPlaySpeed] = useState(3000); // 3 seconds
   const [expandedReports, setExpandedReports] = useState<Set<string>>(new Set());
@@ -59,10 +60,13 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
   const followUpSessionData = getFollowUpSessionData();
   const hasFollowUp = !!followUpSessionData;
 
+  // Get filtered replay states based on current mode
+  const filteredReplayStates = getFilteredReplayStates();
+
   const currentState = getCurrentReplayState();
   const currentReports = getCurrentStateReports();
   const canGoBack = currentReplayStep > 0;
-  const canGoForward = currentReplayStep < replayStates.length - 1;
+  const canGoForward = currentReplayStep < filteredReplayStates.length - 1;
 
   // Auto-play functionality
   useEffect(() => {
@@ -279,7 +283,7 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
                   {selectedSession === 'follow-up' ? 'Follow-Up Session Replay' : 'Initial Session Replay'}
                 </CardTitle>
                 <p className="text-sm text-gray-600">
-                  State {currentReplayStep + 1} of {replayStates.length}
+                  State {currentReplayStep + 1} of {filteredReplayStates.length}
                 </p>
               </div>
             </div>
@@ -353,7 +357,7 @@ export default function ReplayModeInterface({ onExitReplay }: ReplayModeInterfac
             <div className="w-full bg-gray-200 rounded-full h-2">
               <div 
                 className="bg-gradient-to-r from-purple-500 to-pink-600 h-2 rounded-full transition-all duration-300"
-                style={{ width: `${((currentReplayStep + 1) / replayStates.length) * 100}%` }}
+                style={{ width: `${((currentReplayStep + 1) / filteredReplayStates.length) * 100}%` }}
               />
             </div>
             <div className="flex justify-between text-xs text-gray-500 mt-1">

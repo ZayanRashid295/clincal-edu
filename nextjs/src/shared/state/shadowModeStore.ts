@@ -34,10 +34,23 @@ export interface ReplayState {
   timestamp: string;
   type: 'doctor-turn' | 'patient-turn' | 'reports-generated' | 'soap-note' | 'prescription' | 'report';
   
+  // Mode information - tracks which mode was active when this state was created
+  mode?: 'normal' | 'student' | 'debug' | 'patient-info' | string;
+  
   // Doctor Turn State (Question + Thought + Differential Diagnosis)
   doctorQuestion?: string;
   doctorThought?: string;
   doctorDifferentialDiagnosis?: any[];
+  
+  // Supervisor Intervention (if any)
+  intervention?: {
+    id: string;
+    timestamp: string;
+    role: string;
+    question?: string;
+    reason: string;
+    content: string;
+  };
   
   // Patient Turn State (Response + Post-Response Differential Diagnosis)
   patientResponse?: string;
@@ -93,6 +106,9 @@ interface ShadowModeStore {
   liveMode: boolean;
   isAdvancing: boolean;
   
+  // Current active mode for filtering replay states
+  currentReplayMode?: string;
+  
   // Report confirmation flow
   pendingRecommendedTests: string[] | null;
   pendingFrame: Omit<ShadowCycle, 'reports'> | null;
@@ -123,13 +139,14 @@ interface ShadowModeStore {
   clearPending: () => void;
   
   // Replay mode actions
-  startReplayMode: () => void;
+  startReplayMode: (mode?: string) => void;
   exitReplayMode: () => void;
   addReplayState: (state: ReplayState) => void;
   nextReplayState: () => void;
   prevReplayState: () => void;
   getCurrentReplayState: () => ReplayState | null;
   getCurrentStateReports: () => Report[];
+  getFilteredReplayStates: () => ReplayState[];
 
   // Session phase tracking (initial vs follow-up consultation)
   sessionPhase?: 'initial' | 'follow-up';
@@ -294,11 +311,12 @@ export const useShadowModeStore = create<ShadowModeStore>()(
       },
 
       // Replay mode actions
-      startReplayMode: () => {
+      startReplayMode: (mode?: string) => {
         set({
           isReplayMode: true,
           replayMode: true,
-          currentReplayStep: 0
+          currentReplayStep: 0,
+          currentReplayMode: mode || 'normal'
           // Don't clear replayStates here - let them be populated by addReplayState
         });
       },
@@ -308,7 +326,8 @@ export const useShadowModeStore = create<ShadowModeStore>()(
           isReplayMode: false,
           replayMode: false,
           currentReplayStep: 0,
-          replayStates: []
+          replayStates: [],
+          currentReplayMode: undefined
         });
       },
 
@@ -336,12 +355,25 @@ export const useShadowModeStore = create<ShadowModeStore>()(
 
       getCurrentReplayState: () => {
         const state = get();
-        return state.replayStates[state.currentReplayStep] || null;
+        const filteredStates = state.currentReplayMode 
+          ? state.replayStates.filter(s => (s.mode || 'normal') === state.currentReplayMode)
+          : state.replayStates;
+        return filteredStates[state.currentReplayStep] || null;
+      },
+      
+      getFilteredReplayStates: () => {
+        const state = get();
+        return state.currentReplayMode 
+          ? state.replayStates.filter(s => (s.mode || 'normal') === state.currentReplayMode)
+          : state.replayStates;
       },
 
       getCurrentStateReports: () => {
         const state = get();
-        const currentState = state.replayStates[state.currentReplayStep];
+        const filteredStates = state.currentReplayMode 
+          ? state.replayStates.filter(s => (s.mode || 'normal') === state.currentReplayMode)
+          : state.replayStates;
+        const currentState = filteredStates[state.currentReplayStep];
         return currentState ? currentState.reports : [];
       },
 
