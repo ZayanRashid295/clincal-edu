@@ -117,7 +117,6 @@ Respond with a JSON object in this EXACT format:
 {
   "shouldTerminate": true/false,
   "diagnosticClarity": "insufficient" | "sufficient" | "complete",
-  "reasoning": "Brief explanation of your decision",
   "confidence": 0.0 to 1.0
 }
 
@@ -167,7 +166,6 @@ ${isFollowUpSession ? `
           // Even if AI says terminate, enforce minimum requirements
           if (exchanges < 3 || totalMessages < 6) {
             decision.shouldTerminate = false;
-            decision.reasoning = `Follow-up session needs more exchanges. Currently ${exchanges} exchanges (${totalMessages} messages). Minimum 3 exchanges (6 messages) required.`;
             decision.confidence = 0.3;
             console.log(`⏸️ [TERMINATION API] Overriding termination decision - minimum exchanges not met: ${exchanges} exchanges, ${totalMessages} messages`);
           } else if (decision.confidence < 0.95 || decision.diagnosticClarity !== 'sufficient') {

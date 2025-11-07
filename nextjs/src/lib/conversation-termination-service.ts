@@ -38,11 +38,11 @@ class ConversationTerminationService {
         confidence: Math.max(0, Math.min(1, parseFloat(data.confidence) || 0.5))
       }
       
-      console.log('✅ [TERMINATION SERVICE] Decision from API:', decision)
+      console.log('[TERMINATION SERVICE] Decision from API:', decision)
       return decision
       
     } catch (error) {
-      console.error('❌ [TERMINATION SERVICE] Error calling termination API:', error)
+      console.error('[TERMINATION SERVICE] Error calling termination API:', error)
       
       // Conservative fallback - don't terminate on error
       const doctorQuestions = context.conversationHistory.filter((msg: any) => msg.role === 'doctor').length
