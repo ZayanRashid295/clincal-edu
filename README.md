@@ -116,3 +116,4 @@ This patient has **acute cholecystitis**, an inflammation of the gallbladder typ
 
 
 # Medical-SImulation-App
+# clincal-edu
